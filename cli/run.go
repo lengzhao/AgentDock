@@ -18,7 +18,6 @@ type runOptions struct {
 	kind   string
 }
 
-func newRunCmd() *cobra.Command { cmd, _ := newRunCmdWithSource(nil); return cmd }
 func newRunCmdWithSource(source launch.Source) (*cobra.Command, *runOptions) {
 	o := &runOptions{source: source}
 	cmd := &cobra.Command{Use: "run", Short: "Run the bot in the foreground", Long: `Run the bot in the foreground.

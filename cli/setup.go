@@ -300,10 +300,6 @@ func terminalFD(port any) (int, bool) {
 	return fd, term.IsTerminal(fd)
 }
 
-func promptSecret(out io.Writer, prompt string) (string, error) {
-	return promptSecretFrom(os.Stdin, out, prompt)
-}
-
 // promptSecretFrom never reads beyond the requested line or redirects borrowed input.
 func promptSecretFrom(in io.Reader, out io.Writer, prompt string) (string, error) {
 	if in == nil {

@@ -149,9 +149,6 @@ func (e *env) store() (credentials.Store, error) {
 	return application.OpenStore(e.storeOverride)
 }
 
-// credentialServicePrefix namespaces every AgentDock credential entry.
-const credentialServicePrefix = "io.agentdock"
-
 // loadConfig reads config.yaml.
 func (e *env) loadConfig() (config.Config, error) {
 	return config.Load(e.paths.ConfigFile)
