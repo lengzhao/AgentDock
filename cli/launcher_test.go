@@ -13,6 +13,7 @@ import (
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/spf13/cobra"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,7 +89,7 @@ func TestRunManifestLocationIsResolvedBeforePresets(t *testing.T) {
 			if err := cmd.ExecuteContext(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if rootEnv.home != want || rootEnv.storeOverride != "memory" || source.calls != 1 {
+			if rootEnv.home != want || source.calls != 1 {
 				t.Fatal(rootEnv.home, source.calls)
 			}
 			if _, err := os.Stat(config.ResolvePaths(want).AgentPresetsFile); err != nil {
@@ -270,6 +271,66 @@ func TestSetupAndOnboardCommandsUseBorrowedInput(t *testing.T) {
 			err := l.Execute(context.Background(), launch.Invocation{Args: []string{command, "--home", home, "--credential-store=memory", "--platform-auth", kind, "--app-secret-stdin", "--non-interactive"}, In: strings.NewReader("secret-from-invocation\ncode-from-invocation\n")})
 			if !errors.Is(err, stop) || len(seen) != 2 || seen[0] != "secret-from-invocation" || seen[1] != "code-from-invocation" {
 				t.Fatalf("%s bypassed invocation input: %v", command, err)
+			}
+		})
+	}
+}
+
+func TestRunManifestKeepsExplicitEmptyAndFalseFlags(t *testing.T) {
+	previous, logger := rootEnv, slog.Default()
+	defer func() { rootEnv = previous; slog.SetDefault(logger) }()
+	rootEnv = &env{}
+	home := t.TempDir()
+	t.Setenv("AGENTDOCK_HOME", home)
+	source := &appSource{doc: configio.Document{Data: []byte("main:\n  use: " + application.Kind + "\n  config: {home: invalid-manifest-home, credentialStoreKind: null, verbose: true}\n")}}
+	cmd := newRootCmdWithSource(source, true)
+	run, _, _ := cmd.Find([]string{"run"})
+	run.RunE = func(cmd *cobra.Command, _ []string) error {
+		if rootEnv.home != home || slog.Default().Enabled(cmd.Context(), slog.LevelDebug) {
+			t.Fatal("lost explicit empty/false precedence")
+		}
+		return nil
+	}
+	cmd.SetArgs([]string{"run", "--app-config", "app.yaml", "--home=", "--credential-store=", "--verbose=false"})
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolvedMainConfigKeepsManifestAndExplicitValues(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(fmt.Sprint(explicit), func(t *testing.T) {
+			source := &appSource{doc: configio.Document{Data: []byte("main:\n  use: " + application.Kind + "\n  config: {home: manifest-home, credentialStoreKind: memory, verbose: true}\n")}}
+			cmd, opts := newRunCmdWithSource(source)
+			cmd.Flags().String("home", "", "home")
+			cmd.Flags().String("credential-store", "", "store")
+			cmd.Flags().Bool("verbose", false, "verbose")
+			args := []string{"--app-config", "app.yaml"}
+			if explicit {
+				args = append(args, "--home=", "--credential-store=", "--verbose=false")
+			}
+			if err := cmd.ParseFlags(args); err != nil {
+				t.Fatal(err)
+			}
+			selected, err := opts.resolve(cmd, application.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if explicit {
+				if selected.Home != "" || selected.CredentialStoreKind != "" || selected.Verbose {
+					t.Fatal("lost explicit zero values", selected)
+				}
+			} else if selected.Home != "manifest-home" || selected.CredentialStoreKind != "memory" || !selected.Verbose {
+				t.Fatal("lost manifest values", selected)
+			}
+			opts.setConfig(selected)
+			raw := opts.graph["main"].(map[string]any)["config"].(map[string]any)
+			if explicit {
+				if raw["home"] != "" || raw["credentialStoreKind"] != "" || raw["verbose"] != false {
+					t.Fatal("graph differs from selection", raw)
+				}
+			} else if raw["home"] != "manifest-home" || raw["credentialStoreKind"] != "memory" || raw["verbose"] != true {
+				t.Fatal("graph differs from selection", raw)
 			}
 		})
 	}
