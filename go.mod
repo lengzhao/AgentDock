@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.11.0
 	github.com/lengzhao/agentkit v0.4.45
-	github.com/lengzhao/pluginkit v0.1.6
+	github.com/lengzhao/pluginkit v0.2.1
 	github.com/mark3labs/mcp-go v1.0.0
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/spf13/cobra v1.10.2
