@@ -14,6 +14,7 @@ import (
 	"github.com/lengzhao/AgentDock/access"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
+	"github.com/lengzhao/AgentDock/ownerbinding"
 )
 
 func TestSetupReportsAutomaticallyBoundOwnerAsComplete(t *testing.T) {
@@ -123,5 +124,28 @@ func TestAutoBindApplicationOwner(t *testing.T) {
 				t.Error("lookup failure must preserve manual binding")
 			}
 		})
+	}
+}
+
+func TestOwnerWarningKeepsCLIPlatformFilter(t *testing.T) {
+	old := rootEnv
+	defer func() { rootEnv = old }()
+	rootEnv = &env{paths: config.ResolvePaths(t.TempDir()), accessPlatform: "weixin"}
+	cfg := config.Default()
+	cfg.PrimaryKind = "lark"
+	cfg.Platforms = []config.Platform{{Kind: "lark", AppIDRef: "env:MISSING_OWNER_FIXTURE", AppSecretRef: "env:MISSING_OWNER_FIXTURE"}, {Kind: "weixin"}}
+	paths := rootEnv.paths.ForPlatform("weixin", "lark")
+	if _, err := access.NewStore(filepath.Join(paths.StateDir, "access.json")).Update(func(st *access.State) error { st.OwnerOpenID = "already-bound"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	resolver := credentials.NewResolver(credentials.NewMemoryStore(), func(string) (string, bool) { return "", false })
+	var filtered, all bytes.Buffer
+	tryAutoBindApplicationOwner(context.Background(), &filtered, cfg, resolver)
+	if filtered.Len() != 0 {
+		t.Fatal("CLI ignored platform filter", filtered.String())
+	}
+	ownerbinding.TryBind(context.Background(), &all, cfg, resolver, rootEnv.paths)
+	if !strings.HasPrefix(all.String(), "Automatic owner binding unavailable: ") || strings.Count(all.String(), "Use `agentdock access bind` for manual binding.") != 1 {
+		t.Fatal("main warning changed", all.String())
 	}
 }

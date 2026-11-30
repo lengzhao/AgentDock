@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lengzhao/AgentDock/agent/presets"
+	"github.com/lengzhao/AgentDock/assembly/credentialstore"
 	"github.com/lengzhao/AgentDock/plugin"
 	"github.com/lengzhao/AgentDock/runtime/application"
 	"github.com/lengzhao/pluginkit"
@@ -146,7 +147,7 @@ func newRootCmdWithSource(source launch.Source, processLogging bool) *cobra.Comm
 
 // store returns the credential store for this invocation.
 func (e *env) store() (credentials.Store, error) {
-	return application.OpenStore(e.storeOverride)
+	return credentialstore.Open(e.storeOverride)
 }
 
 // loadConfig reads config.yaml.

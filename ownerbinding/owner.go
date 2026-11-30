@@ -80,7 +80,12 @@ func bindPlatformOwner(ctx context.Context, out io.Writer, cfg config.Config, co
 }
 
 func TryBind(ctx context.Context, out io.Writer, cfg config.Config, resolver *credentials.Resolver, paths config.Paths) {
-	if err := Bind(ctx, out, cfg, resolver, paths, ""); err != nil {
+	ReportUnavailable(out, Bind(ctx, out, cfg, resolver, paths, ""))
+}
+
+// ReportUnavailable keeps automatic binding failures advisory and consistently formatted.
+func ReportUnavailable(out io.Writer, err error) {
+	if err != nil {
 		fmt.Fprintf(out, "Automatic owner binding unavailable: %v. Use `agentdock access bind` for manual binding.\n", err)
 	}
 }

@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lengzhao/AgentDock/assembly"
+	"github.com/lengzhao/AgentDock/assembly/credentialstore"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/lock"
 	"github.com/lengzhao/AgentDock/ownerbinding"
-	"github.com/lengzhao/AgentDock/plugin"
 	"github.com/lengzhao/AgentDock/runtime"
 	"github.com/lengzhao/AgentDock/runtime/application/terminal"
 	"github.com/lengzhao/AgentDock/state"
@@ -70,20 +69,8 @@ func (m *mainRoot) warnf(format string, args ...any) {
 	fmt.Fprintf(m.outputs.err, "warning: "+format+"\n", args...)
 }
 
-// OpenStore preserves the CLI's credential kind aliases and namespace.
-func OpenStore(kind string) (credentials.Store, error) {
-	switch kind {
-	case "", "keyring":
-		kind = plugin.KindCredentialsKeyring
-	case "memory":
-		kind = plugin.KindCredentialsMemory
-	}
-	var options map[string]any
-	if kind == plugin.KindCredentialsKeyring {
-		options = map[string]any{"servicePrefix": "io.agentdock"}
-	}
-	return assembly.Open[credentials.Store](context.Background(), kind, options)
-}
+// OpenStore is kept for callers of the application implementation package.
+func OpenStore(kind string) (credentials.Store, error) { return credentialstore.Open(kind) }
 func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	defer func() { resultErr = terminal.Command(resultErr) }()
 	if m.outputs == nil {
@@ -147,7 +134,7 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 		logger.Info("purged old task records", "count", n)
 	}
 
-	store, err := OpenStore(m.cfg.CredentialStoreKind)
+	store, err := credentialstore.Open(m.cfg.CredentialStoreKind)
 	if err != nil {
 		return err
 	}
@@ -160,7 +147,7 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 		return err
 	}
 	logger.Info("agentdock starting",
-		"platforms", PlatformNames(cfg),
+		"platforms", cfg.PlatformNames(),
 		"defaultAgent", cfg.Runtime.DefaultAgent,
 		"agents", len(cfg.Agents))
 
@@ -179,10 +166,5 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	return nil
 }
 
-func PlatformNames(cfg config.Config) []string {
-	names := make([]string, 0, len(cfg.Connections()))
-	for _, p := range cfg.Connections() {
-		names = append(names, p.Kind)
-	}
-	return names
-}
+// PlatformNames is kept for existing application-package callers.
+func PlatformNames(cfg config.Config) []string { return cfg.PlatformNames() }

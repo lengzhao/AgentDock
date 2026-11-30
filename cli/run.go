@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/runtime/application"
 	"github.com/lengzhao/AgentDock/runtime/application/terminal"
 	"github.com/lengzhao/pluginkit/app/configio"
@@ -114,5 +113,3 @@ func (o *runOptions) setConfig(selected application.Config) {
 		"home": selected.Home, "credentialStoreKind": selected.CredentialStoreKind, "verbose": selected.Verbose,
 	}
 }
-
-func platformNames(cfg config.Config) []string { return application.PlatformNames(cfg) }
