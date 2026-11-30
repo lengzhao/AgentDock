@@ -1,6 +1,6 @@
 # AgentDock 真正 app.Main 与 main 配置入口设计（B）
 
-状态：用户已选 B，具体设计待审阅；本轮不改代码。
+状态：用户已批准具体设计并授权顺序实施、独立审查和分别提 PR。
 共同设计：[2026-11-30-consumer-main-host-design.md](https://github.com/lengzhao/pluginkit/blob/codex/pluginkit-host-profile/docs/superpowers/specs/2026-11-30-consumer-main-host-design.md)
 
 ## 目标、备选与边界

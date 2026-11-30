@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/term"
-
 	"github.com/lengzhao/AgentDock/agent"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
@@ -18,6 +16,7 @@ import (
 )
 
 type onboardOpts struct {
+	uiOutput      io.Writer
 	flags         *setupFlags
 	useTUI        bool
 	skipVerify    bool
@@ -26,6 +25,14 @@ type onboardOpts struct {
 }
 
 func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
+	uiOut := opts.uiOutput
+	if uiOut == nil {
+		uiOut = os.Stderr
+	}
+	ui := onboardUI{in: opts.flags.input, out: uiOut}
+	if ui.in == nil {
+		ui.in = os.Stdin
+	}
 	paths := rootEnv.paths
 	if err := paths.EnsureDirs(); err != nil {
 		return err
@@ -41,7 +48,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 
 	next := state.NextStep()
 	if opts.useTUI {
-		if err := onboardWelcome(string(next)); err != nil {
+		if err := ui.onboardWelcome(string(next)); err != nil {
 			return err
 		}
 	}
@@ -65,7 +72,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 	if !state.Done(setup.StepAgents) {
 		if opts.useTUI {
 			existing := agentIDsFromCfg(cfg)
-			ids, err := onboardPickAgents(existing)
+			ids, err := ui.onboardPickAgents(existing)
 			if err != nil {
 				return err
 			}
@@ -89,7 +96,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 		}
 		hintBlock := strings.Join(hints, "\n")
 		if opts.useTUI {
-			if err := onboardConfirmAgentLogin(hintBlock); err != nil {
+			if err := ui.onboardConfirmAgentLogin(hintBlock); err != nil {
 				return err
 			}
 		} else {
@@ -104,7 +111,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 	// --- platform ---
 	if !state.Done(setup.StepPlatform) {
 		if opts.useTUI {
-			kind, err := onboardPickPlatform(cfg.PrimaryKind)
+			kind, err := ui.onboardPickPlatform(cfg.PrimaryKind)
 			if err != nil {
 				return err
 			}
@@ -141,7 +148,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 
 	if !state.Done(setup.StepVerify) && !skipVerify {
 		if opts.useTUI {
-			if err := onboardConfirmVerify(&skipVerify); err != nil {
+			if err := ui.onboardConfirmVerify(&skipVerify); err != nil {
 				return err
 			}
 		}
@@ -164,7 +171,7 @@ func runOnboard(ctx context.Context, out io.Writer, opts onboardOpts) error {
 	}
 
 	if opts.useTUI {
-		if err := onboardDone(); err != nil {
+		if err := ui.onboardDone(); err != nil {
 			return err
 		}
 	} else {
@@ -184,9 +191,11 @@ func agentIDsFromCfg(cfg config.Config) []string {
 	return ids
 }
 
-func onboardUseTUI(flags *setupFlags) bool {
+func onboardUseTUI(flags *setupFlags, in io.Reader, out io.Writer) bool {
 	if flags.nonInteract {
 		return false
 	}
-	return term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stdin.Fd()))
+	_, inputTTY := terminalFD(in)
+	_, outputTTY := terminalFD(out)
+	return inputTTY && outputTTY
 }

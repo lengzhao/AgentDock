@@ -22,9 +22,11 @@ guide each step; without a TTY use the same flags as setup plus --non-interactiv
 When complete, the background service is installed and (unless skipped) a live
 message test has passed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			flags.input = cmd.InOrStdin()
 			return runOnboard(cmd.Context(), cmd.OutOrStdout(), onboardOpts{
 				flags:         flags,
-				useTUI:        onboardUseTUI(flags),
+				useTUI:        onboardUseTUI(flags, cmd.InOrStdin(), cmd.OutOrStdout()),
+				uiOutput:      cmd.ErrOrStderr(),
 				skipVerify:    skipVerify,
 				skipService:   skipService,
 				verifyTimeout: verifyTimeout,

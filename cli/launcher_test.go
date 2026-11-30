@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lengzhao/AgentDock/config"
+	"github.com/lengzhao/AgentDock/platform"
 	"github.com/lengzhao/AgentDock/runtime/application"
+	"github.com/lengzhao/AgentDock/setup"
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -133,5 +136,141 @@ func TestLauncherRunsCustomMainAndPreservesFrameworkFailure(t *testing.T) {
 				t.Fatal(err, calls)
 			}
 		}
+	}
+}
+
+func TestEmptyInvocationDoesNotReadProcessArguments(t *testing.T) {
+	oldArgs := os.Args
+	defer func() { os.Args = oldArgs }()
+	os.Args = []string{"host", "--host-only-unknown-flag"}
+	source := &appSource{}
+	l, _ := NewLauncher(LauncherConfig{}, LauncherDeps{Source: source})
+	var out, stderr bytes.Buffer
+	if err := l.Execute(context.Background(), launch.Invocation{Out: &out, Err: &stderr}); err != nil {
+		t.Fatal("read host args", err)
+	}
+	if source.calls != 0 || !strings.Contains(out.String(), "Available Commands:") {
+		t.Fatal("not root help", out.String())
+	}
+}
+func TestManifestNoncanonicalKeysFailBeforeInstallationWrites(t *testing.T) {
+	previous := rootEnv
+	defer func() { rootEnv = previous }()
+	for _, field := range []string{"Home", "credentialstorekind", "Verbose", "unknown"} {
+		rootEnv = &env{}
+		home := filepath.Join(t.TempDir(), "untouched")
+		t.Setenv("AGENTDOCK_HOME", home)
+		source := &appSource{doc: configio.Document{Data: []byte("main:\n  use: " + application.Kind + "\n  config: {" + field + ": keyring}\n")}}
+		l, _ := NewLauncher(LauncherConfig{}, LauncherDeps{Source: source})
+		err := l.Execute(context.Background(), launch.Invocation{Args: []string{"run", "--app-config", "app.yaml", "--credential-store=memory"}})
+		if err == nil {
+			t.Fatalf("accepted %s", field)
+		}
+		if _, err := os.Stat(home); !os.IsNotExist(err) {
+			t.Fatal("wrote home before validation", err)
+		}
+	}
+}
+func TestSecretReadsBorrowedInputWithoutConsumingNextLine(t *testing.T) {
+	in := strings.NewReader("app-secret\nverification-code\n")
+	var out bytes.Buffer
+	secret, err := readAppSecret(&out, &setupFlags{input: in, secretStdin: true})
+	if err != nil || secret != "app-secret" {
+		t.Fatal("borrowed secret input failed", err)
+	}
+	code, err := promptSecretFrom(in, &out, "code: ")
+	if err != nil || code != "verification-code" {
+		t.Fatal("borrowed code input failed", err)
+	}
+	if onboardUseTUI(&setupFlags{}, in, &out) {
+		t.Fatal("borrowed non-TTY enabled process TUI")
+	}
+}
+
+type closingCustomMain struct {
+	customMain
+	closeErr error
+}
+
+func (m *closingCustomMain) Close(context.Context) error { return m.closeErr }
+func TestExecuteLibraryKeepsFrameworkCleanupFailureNonzero(t *testing.T) {
+	previous, args := rootEnv, os.Args
+	defer func() { rootEnv = previous; os.Args = args }()
+	rootEnv = &env{}
+	home := t.TempDir()
+	cause := WithExitCode(0, errors.New("nested success code"))
+	cleanup := errors.New("main cleanup failed")
+	kind := fmt.Sprintf("test/dock-library-%d", launcherTestIDs.Add(1))
+	pluginkit.Register(kind, func() (pluginkit.Runnable, error) {
+		return &closingCustomMain{customMain: customMain{run: func() error { return cause }}, closeErr: cleanup}, nil
+	})
+	manifest := filepath.Join(home, "app.yaml")
+	if err := os.WriteFile(manifest, []byte("main: {use: "+kind+"}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	os.Args = []string{"agentdock", "run", "--home", home, "--app-config", manifest}
+	// Custom roots reject explicit built-in metadata, so use the original environment default.
+	os.Args = []string{"agentdock", "run", "--app-config", manifest}
+	t.Setenv("AGENTDOCK_HOME", home)
+	err := Execute()
+	if ExitCode(err) != 1 || !errors.Is(err, cause) || !errors.Is(err, cleanup) {
+		t.Fatal("library suppressed framework failure", err)
+	}
+}
+
+type inputCheckingAuth struct {
+	seen *[]string
+	stop error
+}
+
+func (a *inputCheckingAuth) Login(_ context.Context, req platform.LoginRequest) (platform.LoginResult, error) {
+	secret, err := req.ReadSecret()
+	if err != nil {
+		return platform.LoginResult{}, err
+	}
+	code, err := req.ReadCode()
+	if err != nil {
+		return platform.LoginResult{}, err
+	}
+	*a.seen = []string{secret, code}
+	return platform.LoginResult{}, a.stop
+}
+func (*inputCheckingAuth) Owner(context.Context, map[string]string, map[string]string) (string, error) {
+	return "", nil
+}
+func TestSetupAndOnboardCommandsUseBorrowedInput(t *testing.T) {
+	previous := rootEnv
+	defer func() { rootEnv = previous }()
+	for _, command := range []string{"setup", "onboard"} {
+		t.Run(command, func(t *testing.T) {
+			home := t.TempDir()
+			rootEnv = &env{}
+			cfg := config.Default()
+			cfg.Platforms = []config.Platform{{Kind: "lark", AppIDRef: "keyring://fixture/id", AppSecretRef: "keyring://fixture/secret"}}
+			cfg.PrimaryKind = "lark"
+			cfg.Agents = []config.Agent{{ID: "fixture", Command: []string{"fake"}}}
+			cfg.Runtime.DefaultAgent = "fixture"
+			if err := config.Save(config.ResolvePaths(home).ConfigFile, cfg); err != nil {
+				t.Fatal(err)
+			}
+			// Mark agents complete for onboard, avoiding external command discovery.
+			paths := config.ResolvePaths(home)
+			if err := paths.EnsureDirs(); err != nil {
+				t.Fatal(err)
+			}
+			progress := setup.State{}
+			if err := progress.MarkDone(paths, setup.StepAgents); err != nil {
+				t.Fatal(err)
+			}
+			kind := fmt.Sprintf("test/dock-input-%d", launcherTestIDs.Add(1))
+			var seen []string
+			stop := errors.New("fixture finished reading")
+			pluginkit.Register(kind, func() (platform.Authenticator, error) { return &inputCheckingAuth{seen: &seen, stop: stop}, nil })
+			l, _ := NewLauncher(LauncherConfig{}, LauncherDeps{Source: &appSource{}})
+			err := l.Execute(context.Background(), launch.Invocation{Args: []string{command, "--home", home, "--credential-store=memory", "--platform-auth", kind, "--app-secret-stdin", "--non-interactive"}, In: strings.NewReader("secret-from-invocation\ncode-from-invocation\n")})
+			if !errors.Is(err, stop) || len(seen) != 2 || seen[0] != "secret-from-invocation" || seen[1] != "code-from-invocation" {
+				t.Fatalf("%s bypassed invocation input: %v", command, err)
+			}
+		})
 	}
 }

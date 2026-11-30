@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 )
 
 type setupFlags struct {
+	input        io.Reader
 	agentIDs     []string
 	platformKind string
 	authPlugin   string
@@ -64,6 +64,7 @@ holds references.`,
 }
 
 func runSetup(cmd *cobra.Command, flags *setupFlags) error {
+	flags.input = cmd.InOrStdin()
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 	paths := rootEnv.paths
@@ -229,8 +230,10 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 	result, err := auth.Login(ctx, platform.LoginRequest{
 		Out: out, ExistingID: flags.appID, NonInteractive: flags.nonInteract,
 		ReadSecret: func() (string, error) { return readAppSecret(out, flags) },
-		ReadCode:   func() (string, error) { return promptSecret(out, "Enter the verification code shown on your phone: ") },
-		Options:    map[string]string{"tenantBrand": flags.tenantBrand, "noAddons": fmt.Sprint(flags.noAddons)},
+		ReadCode: func() (string, error) {
+			return promptSecretFrom(flags.input, out, "Enter the verification code shown on your phone: ")
+		},
+		Options: map[string]string{"tenantBrand": flags.tenantBrand, "noAddons": fmt.Sprint(flags.noAddons)},
 		BeforeRemote: func() error {
 			state.PendingPlatform = true
 			state.PendingAppID = ""
@@ -277,20 +280,36 @@ func displayOr(v, fallback string) string {
 
 // readAppSecret obtains the app secret without ever accepting it from argv.
 func readAppSecret(out io.Writer, flags *setupFlags) (string, error) {
-	if flags.secretStdin || !term.IsTerminal(int(os.Stdin.Fd())) {
-		secret, err := promptSecret(out, "")
-		if err != nil {
-			return "", err
-		}
-		return secret, nil
+	in := flags.input
+	if in == nil {
+		in = os.Stdin
 	}
-	return promptSecret(out, "Paste the app secret (input hidden): ")
+	prompt := "Paste the app secret (input hidden): "
+	if _, tty := terminalFD(in); flags.secretStdin || !tty {
+		prompt = ""
+	}
+	return promptSecretFrom(in, out, prompt)
 }
 
-// promptSecret reads a secret without echoing it when stdin is a terminal.
+func terminalFD(port any) (int, bool) {
+	f, ok := port.(interface{ Fd() uintptr })
+	if !ok {
+		return 0, false
+	}
+	fd := int(f.Fd())
+	return fd, term.IsTerminal(fd)
+}
+
 func promptSecret(out io.Writer, prompt string) (string, error) {
-	fd := int(os.Stdin.Fd())
-	if term.IsTerminal(fd) {
+	return promptSecretFrom(os.Stdin, out, prompt)
+}
+
+// promptSecretFrom never reads beyond the requested line or redirects borrowed input.
+func promptSecretFrom(in io.Reader, out io.Writer, prompt string) (string, error) {
+	if in == nil {
+		in = os.Stdin
+	}
+	if fd, tty := terminalFD(in); tty {
 		fmt.Fprint(out, prompt)
 		raw, err := term.ReadPassword(fd)
 		fmt.Fprintln(out)
@@ -299,10 +318,21 @@ func promptSecret(out io.Writer, prompt string) (string, error) {
 		}
 		return strings.TrimSpace(string(raw)), nil
 	}
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil && line == "" {
-		return "", fmt.Errorf("read secret from stdin: %w", err)
+	var line strings.Builder
+	var b [1]byte
+	for {
+		n, err := in.Read(b[:])
+		if n > 0 {
+			if b[0] == '\n' {
+				return strings.TrimSpace(line.String()), nil
+			}
+			line.WriteByte(b[0])
+		}
+		if err != nil {
+			if line.Len() > 0 && errors.Is(err, io.EOF) {
+				return strings.TrimSpace(line.String()), nil
+			}
+			return "", fmt.Errorf("read secret from stdin: %w", err)
+		}
 	}
-	return strings.TrimSpace(line), nil
 }

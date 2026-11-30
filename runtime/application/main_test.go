@@ -15,6 +15,7 @@ import (
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/lengzhao/pluginkit/build"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -119,6 +120,99 @@ func TestMainGraphPreservesResultStopAndResourceRelease(t *testing.T) {
 				t.Fatal("DB leaked", err)
 			}
 			db.Close()
+		})
+	}
+}
+
+func TestDirectDefaultMainUsesExistingHomeEnvironment(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "environment-home")
+	t.Setenv("AGENTDOCK_HOME", home)
+	if _, ok := pluginkit.Lookup(Kind); !ok {
+		pluginkit.Register(Kind, New)
+	}
+	err := launch.RunMain(context.Background(), map[string]any{"main": map[string]any{"use": Kind, "config": map[string]any{}}}, "main", launch.Invocation{})
+	if !errors.Is(err, config.ErrNotConfigured) {
+		t.Fatalf("default main did not reach original config loader: %v", err)
+	}
+	if _, err := os.Stat(config.ResolvePaths(home).RunDir); err != nil {
+		t.Fatal("default installation home not used", err)
+	}
+}
+
+type observedState struct {
+	*state.Store
+	close func()
+}
+
+func (s *observedState) Close() error { s.close(); return s.Store.Close() }
+func TestDatabaseClosesBeforeUnlockOnBuildFailureAndPanic(t *testing.T) {
+	for _, panics := range []bool{false, true} {
+		t.Run(fmt.Sprint(panics), func(t *testing.T) {
+			home := t.TempDir()
+			paths := config.ResolvePaths(home)
+			if err := paths.EnsureDirs(); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.Platforms = []config.Platform{{Kind: "lark", AppIDRef: "keyring://fixture/id", AppSecretRef: "keyring://fixture/secret"}}
+			cfg.PrimaryKind = "lark"
+			cfg.Agents = []config.Agent{{ID: "fixture", Command: []string{"fake"}}}
+			cfg.Runtime.DefaultAgent = "fixture"
+			if err := config.Save(paths.ConfigFile, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := access.NewStore(filepath.Join(paths.StateDir, "access.json")).Update(func(st *access.State) error { st.OwnerOpenID = "owner"; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			root, _ := New(Config{Home: home, CredentialStoreKind: "memory"})
+			m := root.(*mainRoot)
+			closes := 0
+			m.openState = func(path string) (operationalState, error) {
+				db, err := state.Open(path)
+				if err != nil {
+					return nil, err
+				}
+				return &observedState{Store: db, close: func() {
+					closes++
+					if release, err := lock.Acquire(filepath.Join(paths.RunDir, "agent.lock")); err == nil {
+						release()
+						t.Error("lock released before database Close")
+					}
+				}}, nil
+			}
+			boom := errors.New("build failure")
+			m.buildRunner = func(context.Context, config.Config, runtime.Layout, *credentials.Resolver) (agentkit.Runner, *build.Result, error) {
+				if panics {
+					panic(boom)
+				}
+				return nil, nil, boom
+			}
+			m.SetInvocation(launch.Invocation{})
+			func() {
+				defer func() {
+					if value := recover(); panics {
+						if value != boom {
+							t.Errorf("panic changed: %v", value)
+						}
+					} else if value != nil {
+						t.Errorf("unexpected panic: %v", value)
+					}
+				}()
+				err := m.Run(context.Background())
+				if panics {
+					t.Error("panic swallowed")
+				} else if !errors.Is(err, boom) {
+					t.Error(err)
+				}
+			}()
+			if closes != 1 {
+				t.Fatal("database Close count", closes)
+			}
+			release, err := lock.Acquire(filepath.Join(paths.RunDir, "agent.lock"))
+			if err != nil {
+				t.Fatal("lock leaked", err)
+			}
+			release()
 		})
 	}
 }

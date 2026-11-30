@@ -26,7 +26,7 @@ func newRunCmdWithSource(source launch.Source) (*cobra.Command, *runOptions) {
 This is the same process the background service runs; the only difference is who
 supervises it. A single-instance lock prevents a foreground run and the service
 from consuming the same installation at once.`, RunE: func(cmd *cobra.Command, args []string) error {
-		return terminal.Project(launch.RunMain(cmd.Context(), o.graph, "main", launch.Invocation{Args: args, In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}), "main", o.kind)
+		return terminal.Command(terminal.Project(launch.RunMain(cmd.Context(), o.graph, "main", launch.Invocation{Args: args, In: cmd.InOrStdin(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}), "main", o.kind))
 	}}
 	cmd.Flags().StringVar(&o.path, "app-config", "", "application main graph YAML path")
 	return cmd, o
@@ -75,6 +75,15 @@ func (o *runOptions) resolve(cmd *cobra.Command) error {
 	if cfg == nil {
 		cfg = map[string]any{}
 		node["config"] = cfg
+	}
+	// JSON struct matching is case-insensitive; reject noncanonical or unknown
+	// keys before writing installation metadata or merging explicit flags.
+	for key := range cfg {
+		switch key {
+		case "home", "credentialStoreKind", "verbose":
+		default:
+			return fmt.Errorf("unsupported application main config field %q", key)
+		}
 	}
 	for _, field := range []struct {
 		flag, key string

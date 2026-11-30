@@ -1,6 +1,6 @@
 # AgentDock 真正 app.Main / main 配置入口实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use executing-plans inline in the current session, followed by one independent whole-branch review. 本稿仅计划，未授权执行。
+> **For agentic workers:** REQUIRED SUB-SKILL: Use executing-plans inline in the current session, followed by one independent whole-branch review. 用户已授权在本会话顺序实施。
 
 **Goal:** 实施已选 B，真正通过 app.Main、bootstrap 和 main 配置图启动，同时保留旧命令、配置和生命周期。
 **Architecture:** 应用宿主 profile -> launch.Launcher -> 原命令适配 -> RunMain -> Runnable main -> 原 Runner 图。共同宿主前置先单独落地；两个消费方无需彼此等待新版本。
@@ -9,7 +9,7 @@
 
 ## Global Constraints
 
-- 只在获得具体设计与执行授权后改代码。当前不执行本计划。
+- 具体设计与执行授权已取得，按任务顺序实施。
 - 不改变 AgentKit Runner/cap 契约、业务配置形状、Result identity、原错误/退出/日志/IO 语义。
 - main 必须真实图装配并实际 Run，不能 WithInstance 包装替代 B；配置和业务实例不放 context/全局请求缓存，不序列化 IO、Result 或已解析凭据。
 - 单一 Runner owner；独立 Background Stop，20 秒预算与原采样点不变，Stop 失败仍 warning-only。构造和帮助无业务资源副作用。

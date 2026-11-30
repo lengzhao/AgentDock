@@ -33,7 +33,13 @@ type Config struct {
 	CredentialStoreKind string `json:"credentialStoreKind"`
 	Verbose             bool   `json:"verbose,omitempty"`
 }
+type operationalState interface {
+	Close() error
+	MarkInterrupted(context.Context, string) (int64, error)
+	Purge(context.Context, time.Time) (int64, error)
+}
 type mainRoot struct {
+	openState   func(string) (operationalState, error)
 	cfg         Config
 	call        launch.Invocation
 	bound       bool
@@ -41,7 +47,7 @@ type mainRoot struct {
 }
 
 func New(cfg Config) (pluginkit.Runnable, error) {
-	return &mainRoot{cfg: cfg, buildRunner: runtime.Build}, nil
+	return &mainRoot{cfg: cfg, buildRunner: runtime.Build, openState: func(path string) (operationalState, error) { return state.Open(path) }}, nil
 }
 func (m *mainRoot) SetInvocation(call launch.Invocation) {
 	call.Args = append([]string(nil), call.Args...)
@@ -91,7 +97,22 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	paths := config.ResolvePaths(m.cfg.Home)
+	home := m.cfg.Home
+	if home == "" {
+		var err error
+		home, err = config.Home()
+		if err != nil {
+			return err
+		}
+	}
+	if !filepath.IsAbs(home) {
+		var err error
+		home, err = filepath.Abs(home)
+		if err != nil {
+			return err
+		}
+	}
+	paths := config.ResolvePaths(home)
 	if err := paths.EnsureDirs(); err != nil {
 		return err
 	}
@@ -110,7 +131,7 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	// Reconcile the operational record before serving traffic: a task left in
 	// accepted/running by a previous process is reported as interrupted, never
 	// retried (restart honesty).
-	stateStore, err := state.Open(filepath.Join(paths.StateDir, "state.db"))
+	stateStore, err := m.openState(filepath.Join(paths.StateDir, "state.db"))
 	if err != nil {
 		return err
 	}
