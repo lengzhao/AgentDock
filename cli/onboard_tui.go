@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -10,9 +11,14 @@ import (
 	"github.com/lengzhao/AgentDock/agent"
 )
 
+type onboardUI struct {
+	in  io.Reader
+	out io.Writer
+}
+
 var onboardTitleStyle = lipgloss.NewStyle().Bold(true)
 
-func onboardWelcome(resumeFrom string) error {
+func (ui onboardUI) onboardWelcome(resumeFrom string) error {
 	body := "This wizard configures AgentDock end to end: agents, platform, background service, and an optional live message test."
 	if resumeFrom != "" {
 		body += fmt.Sprintf("\n\nResuming from step %q.", resumeFrom)
@@ -22,10 +28,10 @@ func onboardWelcome(resumeFrom string) error {
 			Title("AgentDock onboard").
 			Description(body + "\n\nPress Continue when ready. Platform login may print a QR code in this terminal afterward."),
 		),
-	).WithShowHelp(true).Run()
+	).WithShowHelp(true).WithInput(ui.in).WithOutput(ui.out).Run()
 }
 
-func onboardPickAgents(existing []string) ([]string, error) {
+func (ui onboardUI) onboardPickAgents(existing []string) ([]string, error) {
 	if len(existing) > 0 {
 		var keep bool
 		err := huh.NewForm(
@@ -37,7 +43,7 @@ func onboardPickAgents(existing []string) ([]string, error) {
 					Negative("Choose again").
 					Value(&keep),
 			),
-		).Run()
+		).WithInput(ui.in).WithOutput(ui.out).Run()
 		if err != nil {
 			return nil, err
 		}
@@ -69,11 +75,11 @@ func onboardPickAgents(existing []string) ([]string, error) {
 					return nil
 				}),
 		),
-	).Run()
+	).WithInput(ui.in).WithOutput(ui.out).Run()
 	return picked, err
 }
 
-func onboardConfirmAgentLogin(hints string) error {
+func (ui onboardUI) onboardConfirmAgentLogin(hints string) error {
 	var ok bool
 	return huh.NewForm(
 		huh.NewGroup(
@@ -93,10 +99,10 @@ func onboardConfirmAgentLogin(hints string) error {
 					return nil
 				}),
 		),
-	).Run()
+	).WithInput(ui.in).WithOutput(ui.out).Run()
 }
 
-func onboardPickPlatform(current string) (string, error) {
+func (ui onboardUI) onboardPickPlatform(current string) (string, error) {
 	if strings.TrimSpace(current) != "" {
 		var keep bool
 		err := huh.NewForm(
@@ -108,7 +114,7 @@ func onboardPickPlatform(current string) (string, error) {
 					Negative("Change").
 					Value(&keep),
 			),
-		).Run()
+		).WithInput(ui.in).WithOutput(ui.out).Run()
 		if err != nil {
 			return "", err
 		}
@@ -133,11 +139,11 @@ func onboardPickPlatform(current string) (string, error) {
 				).
 				Value(&kind),
 		),
-	).Run()
+	).WithInput(ui.in).WithOutput(ui.out).Run()
 	return kind, err
 }
 
-func onboardConfirmVerify(skip *bool) error {
+func (ui onboardUI) onboardConfirmVerify(skip *bool) error {
 	var runTest bool = true
 	err := huh.NewForm(
 		huh.NewGroup(
@@ -148,7 +154,7 @@ func onboardConfirmVerify(skip *bool) error {
 				Negative("Skip for now").
 				Value(&runTest),
 		),
-	).Run()
+	).WithInput(ui.in).WithOutput(ui.out).Run()
 	if err != nil {
 		return err
 	}
@@ -156,12 +162,12 @@ func onboardConfirmVerify(skip *bool) error {
 	return nil
 }
 
-func onboardDone() error {
+func (ui onboardUI) onboardDone() error {
 	return huh.NewForm(
 		huh.NewGroup(
 			huh.NewNote().
 				Title(onboardTitleStyle.Render("Onboard complete")).
 				Description("The background service should be running. Use `agentdock status` and `agentdock doctor` anytime.\n\nChat with your bot on the configured platform."),
 		),
-	).Run()
+	).WithInput(ui.in).WithOutput(ui.out).Run()
 }

@@ -103,3 +103,7 @@ A native Go platform plugin and shared authentication plugins support private te
 ## Cursor
 
 支持本机 Cursor 原生 ACP；已有安装可用 `agentdock agents add cursor` 添加并保留其他 Agent。详见 [Cursor 接入](docs/cursor.md)。
+
+## Application main entry
+
+The executable uses PluginKit `app.Main` with the original Cobra command tree as its bootstrap. Existing commands and installation `config.yaml` remain compatible. `agentdock run --app-config main.yaml` optionally selects a real Runnable main graph; see [example](examples/main/README.md).

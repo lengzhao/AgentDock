@@ -114,6 +114,8 @@ github.com/lengzhao/agentkit v0.4.45 h1:d5EPHi6+igK/mRidALNXcvF6co3FaVrevAMPaFbW
 github.com/lengzhao/agentkit v0.4.45/go.mod h1:sKpJIVtEQfjrzYCk0ZBouqz0rWw9dqBAkhZdY8hGSUk=
 github.com/lengzhao/pluginkit v0.1.6 h1:Iqz5k6FP7PsL/dD/FFoPQMDmjwTwrnfdyD2Mdi3MWkY=
 github.com/lengzhao/pluginkit v0.1.6/go.mod h1:S5MLIgPYaRcG9zw1jRqF2RxTZwrE2DUC0rLWslk1Wm4=
+github.com/lengzhao/pluginkit v0.2.1 h1:BQGpW9RVyUAxP6u7gcmADbrMALIMrolZyM8hWVZlUHg=
+github.com/lengzhao/pluginkit v0.2.1/go.mod h1:S5MLIgPYaRcG9zw1jRqF2RxTZwrE2DUC0rLWslk1Wm4=
 github.com/lucasb-eyer/go-colorful v1.2.0 h1:1nnpGOrhyZZuNyfu1QjKiUICQ74+3FNCN69Aj6K7nkY=
 github.com/lucasb-eyer/go-colorful v1.2.0/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mark3labs/mcp-go v1.0.0 h1:CZqCzXwUiTOstkIdW1MyOZGuM+LaKMEJSu+ZYluN4DU=

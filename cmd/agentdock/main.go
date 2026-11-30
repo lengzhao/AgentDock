@@ -1,17 +1,9 @@
-// Command agentdock runs AI agents as an always-on assistant reachable through a
-// messaging platform.
+// Command agentdock runs AI agents as always-on assistants.
 package main
 
 import (
-	"fmt"
-	"os"
-
-	"github.com/lengzhao/AgentDock/cli"
+	"github.com/lengzhao/AgentDock/startup"
+	"github.com/lengzhao/pluginkit/app"
 )
 
-func main() {
-	if err := cli.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "agentdock:", err)
-		os.Exit(cli.ExitCode(err))
-	}
-}
+func main() { app.Main(startup.Profile()) }
