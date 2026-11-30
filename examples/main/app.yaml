@@ -1,0 +1,4 @@
+# Optional application graph; installation config.yaml keeps its existing format.
+main:
+  use: agentdock/app/main
+  config: {}

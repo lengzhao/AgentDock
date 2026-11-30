@@ -2,12 +2,14 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"github.com/lengzhao/AgentDock/agent/presets"
-	"github.com/lengzhao/AgentDock/assembly"
 	"github.com/lengzhao/AgentDock/plugin"
+	"github.com/lengzhao/AgentDock/runtime/application"
+	"github.com/lengzhao/pluginkit"
+	"github.com/lengzhao/pluginkit/app/launch"
+	"github.com/lengzhao/pluginkit/app/plugins/file"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,6 +39,9 @@ var rootEnv = &env{}
 
 // Execute runs the command tree.
 func Execute() error {
+	if _, ok := pluginkit.Lookup(application.Kind); !ok {
+		pluginkit.Register(application.Kind, application.New)
+	}
 	return newRootCmd().Execute()
 }
 
@@ -66,7 +71,10 @@ func (e codedError) ExitCode() int { return e.code }
 // WithExitCode wraps err so the process exits with code.
 func WithExitCode(code int, err error) error { return codedError{code: code, err: err} }
 
-func newRootCmd() *cobra.Command {
+func newRootCmd() *cobra.Command { source, _ := file.New(); return newRootCmdWithSource(source, true) }
+
+func newRootCmdWithSource(source launch.Source, processLogging bool) *cobra.Command {
+	runCmd, runOptions := newRunCmdWithSource(source)
 	cmd := &cobra.Command{
 		Use:           "agentdock",
 		Short:         "Run AI agents as always-on assistants on your messaging platform",
@@ -74,6 +82,11 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if cmd == runCmd {
+				if err := runOptions.resolve(cmd); err != nil {
+					return err
+				}
+			}
 			home := rootEnv.homeOverride
 			if home == "" {
 				h, err := config.Home()
@@ -94,7 +107,12 @@ func newRootCmd() *cobra.Command {
 			if err := presets.LoadFile(rootEnv.paths.AgentPresetsFile); err != nil {
 				return fmt.Errorf("%s: %w", rootEnv.paths.AgentPresetsFile, err)
 			}
-			configureLogging(rootEnv.verbose)
+			if processLogging {
+				configureLogging(rootEnv.verbose)
+			}
+			if cmd == runCmd {
+				runOptions.bindResolved()
+			}
 			return nil
 		},
 	}
@@ -107,7 +125,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(
 		newOnboardCmd(),
 		newSetupCmd(),
-		newRunCmd(),
+		runCmd,
 		newServiceCmd(),
 		newStatusCmd(),
 		newDoctorCmd(),
@@ -124,18 +142,7 @@ func newRootCmd() *cobra.Command {
 
 // store returns the credential store for this invocation.
 func (e *env) store() (credentials.Store, error) {
-	kind := e.storeOverride
-	switch kind {
-	case "", "keyring":
-		kind = plugin.KindCredentialsKeyring
-	case "memory":
-		kind = plugin.KindCredentialsMemory
-	}
-	var options map[string]any
-	if kind == plugin.KindCredentialsKeyring {
-		options = map[string]any{"servicePrefix": credentialServicePrefix}
-	}
-	return assembly.Open[credentials.Store](context.Background(), kind, options)
+	return application.OpenStore(e.storeOverride)
 }
 
 // credentialServicePrefix namespaces every AgentDock credential entry.
