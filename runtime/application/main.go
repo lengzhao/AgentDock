@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lengzhao/AgentDock/assembly"
+	"github.com/lengzhao/AgentDock/assembly/credentialstore"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/lock"
 	"github.com/lengzhao/AgentDock/ownerbinding"
-	"github.com/lengzhao/AgentDock/plugin"
 	"github.com/lengzhao/AgentDock/runtime"
 	"github.com/lengzhao/AgentDock/runtime/application/terminal"
 	"github.com/lengzhao/AgentDock/state"
@@ -38,11 +37,12 @@ type operationalState interface {
 	MarkInterrupted(context.Context, string) (int64, error)
 	Purge(context.Context, time.Time) (int64, error)
 }
+type outputPorts struct{ out, err io.Writer }
+
 type mainRoot struct {
 	openState   func(string) (operationalState, error)
 	cfg         Config
-	call        launch.Invocation
-	bound       bool
+	outputs     *outputPorts
 	buildRunner func(context.Context, config.Config, runtime.Layout, *credentials.Resolver) (agentkit.Runner, *build.Result, error)
 }
 
@@ -50,15 +50,14 @@ func New(cfg Config) (pluginkit.Runnable, error) {
 	return &mainRoot{cfg: cfg, buildRunner: runtime.Build, openState: func(path string) (operationalState, error) { return state.Open(path) }}, nil
 }
 func (m *mainRoot) SetInvocation(call launch.Invocation) {
-	call.Args = append([]string(nil), call.Args...)
-	if call.Out == nil {
-		call.Out = io.Discard
+	out, stderr := call.Out, call.Err
+	if out == nil {
+		out = io.Discard
 	}
-	if call.Err == nil {
-		call.Err = io.Discard
+	if stderr == nil {
+		stderr = io.Discard
 	}
-	m.call = call
-	m.bound = true
+	m.outputs = &outputPorts{out: out, err: stderr}
 }
 func (m *mainRoot) logLevel() slog.Level {
 	if m.cfg.Verbose {
@@ -67,33 +66,21 @@ func (m *mainRoot) logLevel() slog.Level {
 	return slog.LevelInfo
 }
 func (m *mainRoot) warnf(format string, args ...any) {
-	fmt.Fprintf(m.call.Err, "warning: "+format+"\n", args...)
+	fmt.Fprintf(m.outputs.err, "warning: "+format+"\n", args...)
 }
 
-// OpenStore preserves the CLI's credential kind aliases and namespace.
-func OpenStore(kind string) (credentials.Store, error) {
-	switch kind {
-	case "", "keyring":
-		kind = plugin.KindCredentialsKeyring
-	case "memory":
-		kind = plugin.KindCredentialsMemory
-	}
-	var options map[string]any
-	if kind == plugin.KindCredentialsKeyring {
-		options = map[string]any{"servicePrefix": "io.agentdock"}
-	}
-	return assembly.Open[credentials.Store](context.Background(), kind, options)
-}
+// OpenStore is kept for callers of the application implementation package.
+func OpenStore(kind string) (credentials.Store, error) { return credentialstore.Open(kind) }
 func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	defer func() { resultErr = terminal.Command(resultErr) }()
-	if !m.bound {
+	if m.outputs == nil {
 		return errors.New("agentdock main requires invocation binding")
 	}
-	defer func() { m.call = launch.Invocation{}; m.bound = false }()
+	defer func() { m.outputs = nil }()
 	if parent == nil {
 		return errors.New("nil application context")
 	}
-	logger := slog.New(slog.NewTextHandler(m.call.Err, &slog.HandlerOptions{Level: m.logLevel()}))
+	logger := slog.New(slog.NewTextHandler(m.outputs.err, &slog.HandlerOptions{Level: m.logLevel()}))
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -147,12 +134,12 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 		logger.Info("purged old task records", "count", n)
 	}
 
-	store, err := OpenStore(m.cfg.CredentialStoreKind)
+	store, err := credentialstore.Open(m.cfg.CredentialStoreKind)
 	if err != nil {
 		return err
 	}
 	resolver := credentials.NewResolver(store, os.LookupEnv)
-	ownerbinding.TryBind(ctx, m.call.Out, cfg, resolver, paths)
+	ownerbinding.TryBind(ctx, m.outputs.out, cfg, resolver, paths)
 	layout := runtime.Layout{Home: paths.Home, InstanceDir: paths.InstanceDir, StateDir: paths.StateDir}
 
 	runner, result, err := m.buildRunner(ctx, cfg, layout, resolver)
@@ -160,7 +147,7 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 		return err
 	}
 	logger.Info("agentdock starting",
-		"platforms", PlatformNames(cfg),
+		"platforms", cfg.PlatformNames(),
 		"defaultAgent", cfg.Runtime.DefaultAgent,
 		"agents", len(cfg.Agents))
 
@@ -179,10 +166,5 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 	return nil
 }
 
-func PlatformNames(cfg config.Config) []string {
-	names := make([]string, 0, len(cfg.Connections()))
-	for _, p := range cfg.Connections() {
-		names = append(names, p.Kind)
-	}
-	return names
-}
+// PlatformNames is kept for existing application-package callers.
+func PlatformNames(cfg config.Config) []string { return cfg.PlatformNames() }

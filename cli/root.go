@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lengzhao/AgentDock/agent/presets"
+	"github.com/lengzhao/AgentDock/assembly/credentialstore"
 	"github.com/lengzhao/AgentDock/plugin"
 	"github.com/lengzhao/AgentDock/runtime/application"
 	"github.com/lengzhao/pluginkit"
@@ -82,12 +83,15 @@ func newRootCmdWithSource(source launch.Source, processLogging bool) *cobra.Comm
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			selected := application.Config{Home: rootEnv.homeOverride, CredentialStoreKind: rootEnv.storeOverride, Verbose: rootEnv.verbose}
 			if cmd == runCmd {
-				if err := runOptions.resolve(cmd); err != nil {
+				var err error
+				selected, err = runOptions.resolve(cmd, selected)
+				if err != nil {
 					return err
 				}
 			}
-			home := rootEnv.homeOverride
+			home := selected.Home
 			if home == "" {
 				h, err := config.Home()
 				if err != nil {
@@ -108,10 +112,11 @@ func newRootCmdWithSource(source launch.Source, processLogging bool) *cobra.Comm
 				return fmt.Errorf("%s: %w", rootEnv.paths.AgentPresetsFile, err)
 			}
 			if processLogging {
-				configureLogging(rootEnv.verbose)
+				configureLogging(selected.Verbose)
 			}
 			if cmd == runCmd {
-				runOptions.bindResolved()
+				selected.Home = abs
+				runOptions.setConfig(selected)
 			}
 			return nil
 		},
@@ -142,11 +147,8 @@ func newRootCmdWithSource(source launch.Source, processLogging bool) *cobra.Comm
 
 // store returns the credential store for this invocation.
 func (e *env) store() (credentials.Store, error) {
-	return application.OpenStore(e.storeOverride)
+	return credentialstore.Open(e.storeOverride)
 }
-
-// credentialServicePrefix namespaces every AgentDock credential entry.
-const credentialServicePrefix = "io.agentdock"
 
 // loadConfig reads config.yaml.
 func (e *env) loadConfig() (config.Config, error) {

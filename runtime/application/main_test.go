@@ -216,3 +216,24 @@ func TestDatabaseClosesBeforeUnlockOnBuildFailureAndPanic(t *testing.T) {
 		})
 	}
 }
+
+type borrowedOutput struct {
+	bytes.Buffer
+	closes int
+}
+
+func (w *borrowedOutput) Close() error { w.closes++; return nil }
+func TestMainDropsBindingAfterConfigFailureWithoutClosingPorts(t *testing.T) {
+	root, _ := New(Config{Home: t.TempDir()})
+	var out, stderr borrowedOutput
+	root.(launch.InvocationReceiver).SetInvocation(launch.Invocation{Out: &out, Err: &stderr})
+	if err := root.Run(context.Background()); !errors.Is(err, config.ErrNotConfigured) {
+		t.Fatal(err)
+	}
+	if err := root.Run(context.Background()); err == nil || errors.Is(err, config.ErrNotConfigured) {
+		t.Fatal("stale invocation binding", err)
+	}
+	if out.closes != 0 || stderr.closes != 0 {
+		t.Fatal("closed borrowed output")
+	}
+}

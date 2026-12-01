@@ -597,3 +597,13 @@ func (p Paths) ForPlatform(kind, primary string) Paths {
 	}
 	return p
 }
+
+// PlatformNames returns connection kinds in primary-first order.
+func (c Config) PlatformNames() []string {
+	connections := c.Connections()
+	names := make([]string, 0, len(connections))
+	for _, connection := range connections {
+		names = append(names, connection.Kind)
+	}
+	return names
+}
