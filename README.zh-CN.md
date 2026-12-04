@@ -104,3 +104,5 @@ Go iLink 平台插件及统一登录插件已实现，支持私聊文本；真�
 ## Cursor
 
 支持本机 Cursor 原生 ACP；已有安装可用 `agentdock agents add cursor` 添加并保留其他 Agent。详见 [Cursor 接入](docs/cursor.md)。
+
+Claude 登录与专用配置目录见 [Claude 登录与配置目录](docs/claude.md)。

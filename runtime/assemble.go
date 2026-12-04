@@ -9,6 +9,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -243,6 +244,10 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		platformIDs := []any{"platform.main"}
 		initializers := []any{"env.default"}
 		for _, connection := range extras {
+			if connection.Kind == config.TaskloomKind {
+				platformIDs = append(platformIDs, attachTaskloom(graph, connection, secrets.Platforms[connection.Kind]))
+				continue
+			}
 			single := cfg.AsSinglePlatform(connection.Kind)
 			single.Scheduling.Disabled = true
 			scoped := layout
@@ -275,6 +280,9 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		rootDeps["init"] = initializers
 
 		for index, connection := range cfg.Connections() {
+			if connection.Kind == config.TaskloomKind {
+				continue
+			}
 			commandID, envID := "commands.default", "env.default"
 			if index > 0 {
 				commandID, envID = "commands."+connection.Kind, "env."+connection.Kind
@@ -285,6 +293,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		}
 	}
 	attachScheduling(cfg, layout, secrets, graph)
+	attachTaskloomMCP(cfg, secrets, graph)
 	for id, node := range overrides {
 		kind, _ := node["use"].(string)
 		if strings.TrimSpace(id) == "" || strings.TrimSpace(kind) == "" {
@@ -327,6 +336,13 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	graph, rootID, err := GraphWithOverrides(cfg, layout, resolved, overrides)
 	if err != nil {
 		return nil, nil, err
+	}
+	// AgentKit's platform/taskloom reads its credential from the environment
+	// at construction only; expose it for the build and remove it before any
+	// agent subprocess can inherit it.
+	if secret := resolvedPlatforms[config.TaskloomKind].AppSecret; secret != "" {
+		os.Setenv(taskloomAuthorizationEnv, "Bearer "+secret)
+		defer os.Unsetenv(taskloomAuthorizationEnv)
 	}
 	runner, result, err := build.Build[agentkit.Runner](ctx, graph, rootID)
 	if err != nil {

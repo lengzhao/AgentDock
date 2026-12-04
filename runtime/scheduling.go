@@ -20,6 +20,9 @@ func attachScheduling(cfg config.Config, layout Layout, secrets Secrets, graph m
 	paths := Node{}
 	instances := Node{}
 	for index, connection := range cfg.Connections() {
+		if connection.Kind == config.TaskloomKind {
+			continue // task wakes have no chat to deliver schedules to
+		}
 		dir := layout.StateDir
 		if index > 0 {
 			dir = filepath.Join(dir, "platforms", connection.Kind)

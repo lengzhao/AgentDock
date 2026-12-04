@@ -3,7 +3,7 @@
   "presets": [
     {
       "id": "claude",
-      "loginHint": "claude /login (Claude Code CLI)",
+      "loginHint": "claude auth login; to keep personal plugins out, use a dedicated CLAUDE_CONFIG_DIR (docs/claude.md)",
       "offlineCommand": ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.101.0"]
     },
     {

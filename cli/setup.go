@@ -31,6 +31,8 @@ type setupFlags struct {
 	nonInteract  bool
 	noAddons     bool
 	tenantBrand  string
+	taskloomURL  string
+	taskloomOwns string
 }
 
 func newSetupCmd() *cobra.Command {
@@ -50,7 +52,7 @@ holds references.`,
 	}
 	f := cmd.Flags()
 	f.StringSliceVar(&flags.agentIDs, "agent", nil, "agent adapter ids to enable (repeatable), e.g. claude,codex,cursor")
-	f.StringVar(&flags.platformKind, "platform", "", "platform: lark, feishu, weixin (default: existing platform or lark)")
+	f.StringVar(&flags.platformKind, "platform", "", "platform: lark, feishu, weixin, taskloom (default: existing platform or lark)")
 	f.StringVar(&flags.authPlugin, "platform-auth", "", "registered platform authentication plugin kind")
 	f.StringVar(&flags.appID, "app-id", "", "existing platform app id (skips catalog selection for the platform)")
 	// A boolean, not a string: a string flag would let the secret be typed into
@@ -60,6 +62,8 @@ holds references.`,
 	f.BoolVar(&flags.nonInteract, "non-interactive", false, "never prompt; fail when a required value is missing")
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
+	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
+	f.StringVar(&flags.taskloomOwns, "taskloom-owners", "", "taskloom: comma-separated Taskloom users whose tasks may wake the agent (required)")
 	return cmd
 }
 
@@ -130,7 +134,11 @@ func runSetup(cmd *cobra.Command, flags *setupFlags) error {
 	if target == "" {
 		target = cfg.PrimaryKind
 	}
-	fmt.Fprintf(out, "  agentdock verify --platform %s  # verify the selected platform\n", target)
+	if target == config.TaskloomKind {
+		fmt.Fprintln(out, "  agentdock doctor              # check credential references")
+	} else {
+		fmt.Fprintf(out, "  agentdock verify --platform %s  # verify the selected platform\n", target)
+	}
 	fmt.Fprintf(out, "  agentdock service install     # run in the background\n")
 	if len(cfg.Connections()) > 1 {
 		fmt.Fprintln(out, "  agentdock service restart     # reload all configured platforms if already installed")
@@ -233,7 +241,10 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 		ReadCode: func() (string, error) {
 			return promptSecretFrom(flags.input, out, "Enter the verification code shown on your phone: ")
 		},
-		Options: map[string]string{"tenantBrand": flags.tenantBrand, "noAddons": fmt.Sprint(flags.noAddons)},
+		Options: map[string]string{
+			"tenantBrand": flags.tenantBrand, "noAddons": fmt.Sprint(flags.noAddons),
+			"baseUrl": flags.taskloomURL, "owners": flags.taskloomOwns,
+		},
 		BeforeRemote: func() error {
 			state.PendingPlatform = true
 			state.PendingAppID = ""
@@ -285,6 +296,9 @@ func readAppSecret(out io.Writer, flags *setupFlags) (string, error) {
 		in = os.Stdin
 	}
 	prompt := "Paste the app secret (input hidden): "
+	if flags.platformKind == config.TaskloomKind {
+		prompt = "Paste the Taskloom Agent credential (input hidden): "
+	}
 	if _, tty := terminalFD(in); flags.secretStdin || !tty {
 		prompt = ""
 	}

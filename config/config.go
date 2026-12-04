@@ -354,6 +354,9 @@ func (c Config) Validate() error {
 	if c.PrimaryKind == "" {
 		return errors.New("primaryKind is required")
 	}
+	if c.PrimaryKind == TaskloomKind {
+		return errors.New("taskloom cannot be the primary platform; add it next to a chat platform")
+	}
 	if len(c.Platforms) == 0 {
 		return errors.New("at least one platform is required")
 	}
@@ -426,6 +429,10 @@ func validatePlatform(p Platform) error {
 	}
 	switch p.Kind {
 	case "lark", "feishu", "weixin":
+	case TaskloomKind:
+		if err := validateTaskloom(p); err != nil {
+			return err
+		}
 	default:
 		if p.AuthPlugin == "" || strings.TrimSpace(p.Kind) == "" {
 			return fmt.Errorf("platform.kind requires a registered auth plugin for %q", p.Kind)
@@ -581,7 +588,7 @@ func (c *Config) UpsertPlatform(p Platform) {
 			return
 		}
 	}
-	if len(c.Platforms) == 1 && c.Platforms[0].References()["id"] == "" {
+	if p.Kind != TaskloomKind && len(c.Platforms) == 1 && c.Platforms[0].References()["id"] == "" {
 		c.Platforms[0] = p
 		c.PrimaryKind = p.Kind
 		return
