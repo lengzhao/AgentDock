@@ -45,6 +45,15 @@ func TestGraphWiresTaskloomBehindOwnerFilter(t *testing.T) {
 			t.Fatalf("%s must not exist", absent)
 		}
 	}
+	mcp := graph["session.taskloom-mcp"].(runtime.Node)
+	if mcp["use"] != "agentdock/taskloom-session-mcp" || mcp["config"].(runtime.Node)["url"] != "http://127.0.0.1:1/v1/mcp" || mcp["deps"].(runtime.Node)["inner"] != "schedule.mcp" {
+		t.Fatalf("session mcp node: %#v", mcp)
+	}
+	for _, entry := range graph["loop.default"].(runtime.Node)["deps"].(runtime.Node)["agents"].([]any) {
+		if entry.(runtime.Node)["deps"].(runtime.Node)["sessionMcp"] != "session.taskloom-mcp" {
+			t.Fatal("agent without taskloom MCP")
+		}
+	}
 	paths := graph["schedule.scoped"].(runtime.Node)["config"].(runtime.Node)["accessPaths"].(runtime.Node)
 	if _, ok := paths[config.TaskloomKind]; ok {
 		t.Fatal("schedules must not target taskloom")

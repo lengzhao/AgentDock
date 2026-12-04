@@ -29,3 +29,32 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	}
 	return "platform.taskloom"
 }
+
+// attachTaskloomMCP gives every ACP agent the Taskloom MCP server with the
+// Agent credential, wrapping whatever session MCP provider it already has
+// (the schedule tools). Chat and task sessions alike can then use Taskloom.
+func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any) {
+	connection, ok := cfg.Connection(config.TaskloomKind)
+	if !ok {
+		return
+	}
+	node := Node{
+		"use": taskloom.SessionMCPKind,
+		"config": Node{
+			"url":    connection.Settings["baseUrl"] + "/mcp",
+			"secret": secrets.Platforms[config.TaskloomKind].AppSecret,
+		},
+	}
+	var inner any
+	for _, entry := range graph["loop.default"].(Node)["deps"].(Node)["agents"].([]any) {
+		deps := entry.(Node)["deps"].(Node)
+		if inner == nil {
+			inner = deps["sessionMcp"]
+		}
+		deps["sessionMcp"] = "session.taskloom-mcp"
+	}
+	if inner != nil {
+		node["deps"] = Node{"inner": inner}
+	}
+	graph["session.taskloom-mcp"] = node
+}

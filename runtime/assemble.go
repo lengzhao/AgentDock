@@ -293,6 +293,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		}
 	}
 	attachScheduling(cfg, layout, secrets, graph)
+	attachTaskloomMCP(cfg, secrets, graph)
 	for id, node := range overrides {
 		kind, _ := node["use"].(string)
 		if strings.TrimSpace(id) == "" || strings.TrimSpace(kind) == "" {
