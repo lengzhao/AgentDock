@@ -10,8 +10,6 @@ AgentDock 通过 `claude-agent-acp` 启动 Claude。它使用 Claude Code 的登
 | 加载内容 | 你的全部全局插件、MCP、skills、钩子 | 只有 AgentDock 下发的 MCP（如定时任务、Taskloom）和专用目录里的 skills |
 | 适合 | 想让 AgentDock 里的 Claude 和你平时用的一模一样 | 不想让个人插件影响 AgentDock |
 
-不要用 `CLAUDE_CODE_SAFE_MODE=1` 来避开个人插件：safe mode 会屏蔽所有 MCP，包括 AgentDock 自己下发的定时任务和 Taskloom 工具。
-
 ## 共用目录
 
 ```bash
@@ -40,7 +38,7 @@ claude auth status
    CLAUDE_CONFIG_DIR=~/.agentdock/claude claude auth status
    ```
 
-3. 修改 `~/.agentdock/config.yaml` 中 `id: claude` 的 `env`（路径写绝对路径，删除 `CLAUDE_CODE_SAFE_MODE`）：
+3. 修改 `~/.agentdock/config.yaml` 中 `id: claude` 的 `env`（路径写绝对路径）：
 
    ```yaml
    env:
