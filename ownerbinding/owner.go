@@ -22,6 +22,9 @@ func Bind(ctx context.Context, out io.Writer, cfg config.Config, resolver *crede
 		if selectedPlatform != "" && connection.Kind != selectedPlatform {
 			continue
 		}
+		if connection.Kind == config.TaskloomKind {
+			continue // no chat owner: the owner allowlist lives in its settings
+		}
 		if err := bindPlatformOwner(ctx, out, cfg, connection, resolver, paths); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", connection.Kind, err))
 		}
