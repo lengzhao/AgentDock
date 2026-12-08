@@ -77,7 +77,7 @@ bin/agentdock verify
 - 复用：`runner`、`platform/lark|feishu`、`loop/default`、`agent/acp-remote`、`session/*`、`workspace/default`、`filesystem/local`、`cap/ingress`。
 - 不复制：不在 AgentDock 里再建一套消息循环、会话存储或权限判定。
 - 装配集中在 `runtime/assemble.go`；`TestBuildAssemblesRunner` 会真实构造 runner，AgentKit 升级导致的 dep/kind 变更会在这里先失败。
-- 固定依赖：`agentkit v0.4.45`、`pluginkit v0.1.6`、`larksuite/oapi-sdk-go v3.11.0`（与 AgentKit 一致，避免同一进程两个版本）。
+- 固定依赖：`agentkit v0.4.49`、`pluginkit v0.2.1`、`larksuite/oapi-sdk-go v3.11.0`（与 AgentKit 一致，避免同一进程两个版本）。
 
 ## 5. 槽位一览
 
