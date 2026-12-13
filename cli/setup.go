@@ -63,7 +63,7 @@ holds references.`,
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
 	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
-	f.StringVar(&flags.taskloomOwns, "taskloom-owners", "", "taskloom: comma-separated Taskloom users whose tasks may wake the agent (required)")
+	f.StringVar(&flags.taskloomOwns, "taskloom-owners", "", "taskloom: comma-separated Taskloom users who may wake the agent by ownership or delegation to their own agent (required)")
 	return cmd
 }
 

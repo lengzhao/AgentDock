@@ -89,7 +89,7 @@ func (a Auth) Login(ctx context.Context, req platform.LoginRequest) (platform.Lo
 		return platform.LoginResult{}, fmt.Errorf("credential belongs to a %s, not an agent; issue an Agent credential", displayKind(v.Kind))
 	}
 	if req.Out != nil {
-		fmt.Fprintf(req.Out, "Taskloom agent %s (tenant %s); tasks owned by %s will wake it.\n", v.Subject, v.Tenant, strings.Join(owners, ", "))
+		fmt.Fprintf(req.Out, "Taskloom agent %s (tenant %s); tasks owned by %s or delegated by its listed human owner may wake it.\n", v.Subject, v.Tenant, strings.Join(owners, ", "))
 	}
 	return platform.LoginResult{
 		Credentials: map[string]string{"id": v.Subject, "secret": secret},
