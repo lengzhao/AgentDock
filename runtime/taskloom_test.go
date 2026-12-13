@@ -77,7 +77,7 @@ func TestBuildWithTaskloomLeavesNoCredentialInEnvironment(t *testing.T) {
 		t.Fatalf("assembly with taskloom: %v", err)
 	}
 	provider, ok := build.GetByID[*envslash.Provider](result, "env.default")
-	if !ok || len(provider.Commands()) != 2 || provider.Commands()[1].Name() != "policy" {
+	if !ok || len(provider.Commands()) != 2 || provider.Commands()[1].Name() != config.TaskloomKind {
 		t.Fatal("missing owner policy command")
 	}
 	if _, set := os.LookupEnv("AGENTDOCK_TASKLOOM_AUTHORIZATION"); set {
