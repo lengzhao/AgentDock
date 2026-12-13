@@ -20,6 +20,10 @@ func confirmTaskloom(out io.Writer, flags *setupFlags, old string, before map[st
 		return errors.New("current Taskloom Agent does not match --switch-taskloom-from")
 	}
 	if old == next && before["tenant"] == after["tenant"] && before["baseUrl"] == after["baseUrl"] {
+		// A credential refresh preserves the local choice. A new account defaults to ask.
+		if before["policy"] != "" && after != nil {
+			after["policy"] = before["policy"]
+		}
 		return nil
 	}
 	fmt.Fprintf(out, "Taskloom account change: %q (%q, %q) → %q (%q, %q). Chat sessions will use the new Taskloom credentials.\n", old, before["tenant"], before["baseUrl"], next, after["tenant"], after["baseUrl"])

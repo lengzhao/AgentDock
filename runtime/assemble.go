@@ -246,6 +246,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		for _, connection := range extras {
 			if connection.Kind == config.TaskloomKind {
 				platformIDs = append(platformIDs, attachTaskloom(graph, connection, secrets.Platforms[connection.Kind]))
+				graph["platform.taskloom"].(Node)["config"].(Node)["stateDir"] = filepath.Join(layout.StateDir, "approvals")
 				continue
 			}
 			single := cfg.AsSinglePlatform(connection.Kind)
@@ -286,6 +287,9 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			commandID, envID := "commands.default", "env.default"
 			if index > 0 {
 				commandID, envID = "commands."+connection.Kind, "env."+connection.Kind
+			}
+			if _, ok := graph["platform.taskloom"]; ok {
+				graph[envID].(Node)["deps"].(Node)["intake"] = "platform.taskloom"
 			}
 			node := graph[commandID].(Node)
 			node["use"] = scopedCommandsKind

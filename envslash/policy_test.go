@@ -1,0 +1,61 @@
+package envslash
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lengzhao/AgentDock/config"
+	"github.com/lengzhao/agentkit"
+	"github.com/lengzhao/agentkit/cap/ingress"
+	rtcommand "github.com/lengzhao/agentkit/runtime/command"
+	"github.com/lengzhao/agentkit/runtime/platform/common"
+	"github.com/lengzhao/agentkit/runtime/rctx"
+)
+
+type testIntake struct{ mode string }
+
+func (i *testIntake) Policy() string        { return i.mode }
+func (i *testIntake) SetPolicy(mode string) { i.mode = mode }
+func TestPolicySlash(t *testing.T) {
+	p, _, ctx := fixture(t)
+	cfg, err := config.Load(p.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Credentials: map[string]string{"id": "env:TL_ID", "secret": "env:TL_SECRET"}, Settings: map[string]string{"owners": "alice,admin", "baseUrl": "https://example.org/v1"}})
+	if err = config.Save(p.cfg.Path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Commands()) != 1 {
+		t.Fatal("command visible without connection")
+	}
+	i := &testIntake{"ask"}
+	p.deps.Intake = i
+	reg, err := rtcommand.NewFromProviders(rtcommand.Config{}, []agentkit.CommandProvider{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"auto", "self", "ask"} {
+		out, err := common.ProcessPlatformSlash(ctx, common.AgentRoutingConfig{}, reg, common.SlashContext{Route: rctx.EnvelopeFromContext(ctx).Route, UserID: "ou_owner", SessionScope: "thread"}, "/policy "+mode)
+		if err != nil || out.Kind != common.SlashHandled || i.mode != mode {
+			t.Fatal(err, out, i.mode)
+		}
+		saved, err := config.Load(p.cfg.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tl, _ := saved.Connection("taskloom")
+		if tl.TaskloomPolicy() != mode || tl.Settings["owners"] != "alice,admin" {
+			t.Fatal(tl)
+		}
+	}
+	c := p.Commands()[1]
+	if _, err = c.CommandExec(context.Background(), "auto"); !errors.Is(err, agentkit.ErrCommandForbidden) {
+		t.Fatal(err)
+	}
+	_, _ = p.Evaluate(ctx, ingress.Input{Platform: "lark", Kind: ingress.Message, ChatID: "oc_private", UserID: "ou_owner", ConversationKind: "group"})
+	if _, err = c.CommandExec(ctx, "auto"); !errors.Is(err, agentkit.ErrCommandForbidden) || i.mode != "ask" {
+		t.Fatal(err)
+	}
+}

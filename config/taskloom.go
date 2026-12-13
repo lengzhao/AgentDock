@@ -26,7 +26,19 @@ func (p Platform) TaskloomOwners() []string {
 	return out
 }
 
+func (p Platform) TaskloomPolicy() string {
+	if mode := p.Settings["policy"]; mode != "" {
+		return mode
+	}
+	return "ask"
+}
+
+func ValidPolicy(mode string) bool { return mode == "self" || mode == "ask" || mode == "auto" }
+
 func validateTaskloom(p Platform) error {
+	if !ValidPolicy(p.TaskloomPolicy()) {
+		return errors.New("taskloom settings.policy must be self, ask or auto")
+	}
 	base := p.Settings["baseUrl"]
 	if !(strings.HasPrefix(base, "http://") || strings.HasPrefix(base, "https://")) || !strings.HasSuffix(base, "/v1") {
 		return errors.New("taskloom settings.baseUrl must be an http(s) URL ending in /v1")
