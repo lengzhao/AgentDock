@@ -2,6 +2,7 @@ package taskloom
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,8 @@ func init() { pluginkit.Register(OwnersKind, NewOwnerFilter) }
 
 // OwnersConfig is built in memory by runtime assembly; Secret never sits on disk.
 type OwnersConfig struct {
+	Account string   `json:"account"`
+	Tenant  string   `json:"tenant"`
 	BaseURL string   `json:"baseUrl"`
 	Secret  string   `json:"secret"`
 	Owners  []string `json:"owners"`
@@ -37,12 +40,13 @@ type OwnersDeps struct {
 // OwnerFilter checks the current owner and delegation on every wake
 // with the Agent's own credential, so it sees only what the Agent sees.
 type OwnerFilter struct {
-	inner   agentkit.Platform
-	base    string
-	auth    string
-	allowed map[string]bool
-	http    *http.Client
-	skipped map[string]string // task -> owner already logged
+	sessionPrefix string
+	inner         agentkit.Platform
+	base          string
+	auth          string
+	allowed       map[string]bool
+	http          *http.Client
+	skipped       map[string]string // task -> owner already logged
 }
 
 func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error) {
@@ -61,8 +65,12 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	if cfg.BaseURL == "" || cfg.Secret == "" {
 		return nil, errors.New("taskloom owner filter requires baseUrl and credential")
 	}
+	// Scope task conversations to the server, tenant and Agent. Never use
+	// the rotating secret as part of the key.
+	scope := sha256.Sum256([]byte(strings.TrimRight(cfg.BaseURL, "/") + "\x00" + cfg.Tenant + "\x00" + cfg.Account))
 	return &OwnerFilter{
-		inner: deps.Inner, base: strings.TrimRight(cfg.BaseURL, "/"), auth: "Bearer " + cfg.Secret,
+		sessionPrefix: fmt.Sprintf("%x-", scope[:16]),
+		inner:         deps.Inner, base: strings.TrimRight(cfg.BaseURL, "/"), auth: "Bearer " + cfg.Secret,
 		allowed: allowed, http: &http.Client{Timeout: 15 * time.Second}, skipped: map[string]string{},
 	}, nil
 }
@@ -115,6 +123,9 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 			continue
 		}
 		delete(f.skipped, task)
+		// Keep the original task ID for the lookup and the model message.
+		// Only the local conversation address is account-specific.
+		ev = rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: f.sessionPrefix + task})
 		return neutralWake(ev), nil
 	}
 }

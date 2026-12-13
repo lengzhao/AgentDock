@@ -21,18 +21,21 @@ import (
 )
 
 type setupFlags struct {
-	input        io.Reader
-	agentIDs     []string
-	platformKind string
-	authPlugin   string
-	appID        string
-	secretStdin  bool
-	allowFrom    string
-	nonInteract  bool
-	noAddons     bool
-	tenantBrand  string
-	taskloomURL  string
-	taskloomOwns string
+	input           io.Reader
+	agentIDs        []string
+	platformKind    string
+	authPlugin      string
+	appID           string
+	secretStdin     bool
+	allowFrom       string
+	nonInteract     bool
+	noAddons        bool
+	tenantBrand     string
+	taskloomURL     string
+	taskloomOwns    string
+	switchFrom      string
+	restartTaskloom bool
+	verifiedAgent   string
 }
 
 func newSetupCmd() *cobra.Command {
@@ -63,11 +66,16 @@ holds references.`,
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
 	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
+	f.StringVar(&flags.switchFrom, "switch-taskloom-from", "", "confirm replacement of this exact current Taskloom Agent ID")
+	f.BoolVar(&flags.restartTaskloom, "restart-taskloom", false, "reload a running local service after Taskloom setup and verify its Agent")
 	f.StringVar(&flags.taskloomOwns, "taskloom-owners", "", "taskloom: comma-separated Taskloom users who may wake the agent by ownership or delegation to their own agent (required)")
 	return cmd
 }
 
 func runSetup(cmd *cobra.Command, flags *setupFlags) error {
+	if (flags.switchFrom != "" || flags.restartTaskloom) && flags.platformKind != config.TaskloomKind {
+		return errors.New("Taskloom switches require --platform taskloom")
+	}
 	flags.input = cmd.InOrStdin()
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
@@ -122,6 +130,9 @@ func runSetup(cmd *cobra.Command, flags *setupFlags) error {
 		return err
 	}
 	fmt.Fprintf(out, "Wrote %s (no secrets in the file; values are in the credential store).\n", paths.ConfigFile)
+	if flags.restartTaskloom {
+		return reloadTaskloom(ctx, out, paths, cfg, flags.verifiedAgent)
+	}
 	tryAutoBindApplicationOwner(ctx, out, cfg, credentials.NewResolver(store, os.LookupEnv))
 	state, err = setup.LoadState(paths)
 	if err != nil {
@@ -254,14 +265,24 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 	if err != nil {
 		return err
 	}
+	if flags.switchFrom != "" && candidate.References()["id"] == "" {
+		return errors.New("no previous Taskloom account to switch from")
+	}
 	if previousRef := candidate.References()["id"]; previousRef != "" {
 		previousID, err := credentials.NewResolver(store, os.LookupEnv).Resolve(ctx, previousRef)
 		if err != nil {
 			return fmt.Errorf("cannot verify existing platform identity; restore credential access or use a separate --home")
 		}
-		if result.Credentials["id"] != previousID {
+		if kind == config.TaskloomKind {
+			if err := confirmTaskloom(out, flags, previousID, candidate.Settings, result.Credentials["id"], result.Settings); err != nil {
+				return err
+			}
+		} else if result.Credentials["id"] != previousID {
 			return fmt.Errorf("login selected a different platform account; use a separate --home to preserve the current owner and sessions")
 		}
+	}
+	if kind == config.TaskloomKind {
+		flags.verifiedAgent = result.Credentials["id"]
 	}
 	saved, err := platform.SaveLogin(ctx, store, cfg.InstallID, kind, result)
 	if err != nil {

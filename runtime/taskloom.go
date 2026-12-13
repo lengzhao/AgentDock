@@ -24,7 +24,7 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	}
 	graph["platform.taskloom"] = Node{
 		"use":    taskloom.OwnersKind,
-		"config": Node{"baseUrl": base, "secret": secrets.AppSecret, "owners": owners},
+		"config": Node{"baseUrl": base, "secret": secrets.AppSecret, "owners": owners, "account": secrets.AppID, "tenant": connection.Settings["tenant"]},
 		"deps":   Node{"inner": "platform.taskloom.feed"},
 	}
 	return "platform.taskloom"

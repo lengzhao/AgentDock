@@ -110,3 +110,26 @@ func TestOwnerFilterRechecksDelegation(t *testing.T) {
 		t.Fatal("stale delegation accepted", err)
 	}
 }
+
+func TestAccountSessionIsolation(t *testing.T) {
+	base := ownersServer(t, map[string]string{"A": "admin"})
+	route := func(id, tenant string) string {
+		p, err := NewOwnerFilter(OwnersConfig{Account: id, Tenant: tenant, Secret: "s", Owners: []string{"admin"}, BaseURL: base}, OwnersDeps{Inner: &queuePlatform{events: []agentkit.MessageEvent{wake("A")}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, err := p.Receive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
+		if !ok || !strings.HasSuffix(target.ChannelID, "-A") || !strings.Contains(ev.Message.Content[0].Text, "任务 A") {
+			t.Fatal(target)
+		}
+		return target.ChannelID
+	}
+	a := route("bot", "default")
+	if a != route("bot", "default") || a == route("bot2", "default") || a == route("bot", "other") {
+		t.Fatal("account session collision")
+	}
+}

@@ -109,3 +109,23 @@ For Claude login and a dedicated config directory, see [Claude login](docs/claud
 ## Application main entry
 
 The executable uses PluginKit `app.Main` with the original Cobra command tree as its bootstrap. Existing commands and installation `config.yaml` remain compatible. `agentdock run --app-config main.yaml` optionally selects a real Runnable main graph; see [example](examples/main/README.md).
+
+### Switching the Taskloom Agent
+
+Run the Taskloom workbench connection command with the AgentDock target.
+For a change of server, tenant or Agent, enter the **current** Agent ID at the
+terminal prompt to confirm. Press Return to cancel. Automation can pass
+`--switch-taskloom-from <current-id>` to setup. Other platforms retain their
+existing account checks. Renewing the same account requires no confirmation.
+
+Taskloom task conversations are keyed by server, tenant, Agent and task.
+Existing unscoped task histories remain on disk and are not resumed.
+The change feed starts with a fresh cursor and inbox on each restart.
+Chat sessions remain in place and their Taskloom MCP access uses the newly
+configured Agent. Issuing a new credential invalidates the previous credential
+for the selected Agent even if local setup is cancelled.
+
+The connection script requests `--restart-taskloom` on supported versions.
+It restarts a running service under the default home and checks its new PID
+and Taskloom startup log. For a custom home, restart that instance manually.
+A verification failure does not undo the saved configuration.
