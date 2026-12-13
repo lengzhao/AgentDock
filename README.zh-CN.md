@@ -109,13 +109,13 @@ Claude 登录与专用配置目录见 [Claude 登录与配置目录](docs/claude
 
 ## Taskloom 接单策略
 
-配置 Taskloom 后，在已绑定主人的私聊中发 `/policy` 查看当前设置。修改会写入 Taskloom 连接的 `settings.policy`，从下一次唤醒起生效。不会中止已运行的任务，也不会自动撤回已发出的提问。
+配置 Taskloom 后，在已绑定主人的私聊中发 `/taskloom policy` 查看当前设置。修改会写入 Taskloom 连接的 `settings.policy`，从下一次唤醒起生效。不会中止已运行的任务，也不会自动撤回已发出的提问。
 
 | 私聊命令 | 别人把任务分给我的 Agent 时 |
 | --- | --- |
-| `/policy self` | 只有我。转给我处理，Agent 不启动。 |
-| `/policy ask` | 先问我（默认）。在 Taskloom 里选「交给 Agent」授权这一次，或选「自己处理」接手。 |
-| `/policy auto` | 直接开始。仅对我负责且未归档的项目自动执行，其他项目和无项目任务仍需确认。 |
+| `/taskloom policy self` | 只有我。转给我处理，Agent 不启动。 |
+| `/taskloom policy ask` | 先问我（默认）。在 Taskloom 里选「交给 Agent」授权这一次，或选「自己处理」接手。 |
+| `/taskloom policy auto` | 直接开始。仅对我负责且未归档的项目自动执行，其他项目和无项目任务仍需确认。 |
 
 名单 `settings.owners` 内的负责人和 Taskloom 验证过的名单内本人转交仍可直接唤醒。其他分配通过成员目录核对 Agent 所属人，所属人须在名单内。无法核实时不执行。策略仅适用于任务分配，外部任务单独向 Agent 提问不会自动触发代答。
 

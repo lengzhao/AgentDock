@@ -12,19 +12,22 @@ import (
 
 type policyCommand struct{ *command }
 
-func (*policyCommand) Name() string { return "policy" }
+func (*policyCommand) Name() string { return config.TaskloomKind }
 func (*policyCommand) Description() string {
-	return "Taskloom 接单策略（仅主人私聊）：self | ask | auto"
+	return "/taskloom policy [self | ask | auto] 管理接单策略（仅主人私聊）"
 }
 
-const policyHelp = "/policy self 只有我，转给我处理\n/policy ask 先问我（默认）\n/policy auto 直接开始，仅限我负责的未归档项目，其他任务先问我"
+const policyHelp = "/taskloom policy 查看当前策略\n/taskloom policy self 只有我，转给我处理\n/taskloom policy ask 先问我（默认）\n/taskloom policy auto 直接开始，仅限我负责的未归档项目，其他任务先问我"
 
 func (c *policyCommand) CommandExec(ctx context.Context, args string) (string, error) {
 	if err := c.authorize(ctx); err != nil {
 		return "", err
 	}
 	p := c.p
-	mode := strings.TrimSpace(args)
+	sub, mode := takeToken(strings.TrimSpace(args))
+	if sub != "policy" {
+		return policyHelp, nil
+	}
 	if mode == "" || mode == "help" {
 		return "当前策略 " + p.deps.Intake.Policy() + "\n" + policyHelp, nil
 	}
