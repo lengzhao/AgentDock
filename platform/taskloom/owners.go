@@ -3,34 +3,35 @@ package taskloom
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/agentkit"
 	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit"
 )
 
-// OwnersKind wraps AgentKit's platform/taskloom so that only tasks owned or
-// explicitly delegated to their own Agent by an allowed user reach it. Anyone who can assign the Agent a
-// task could otherwise drive this machine through an auto-approving agent.
+// OwnersKind checks Taskloom authorization before any wake reaches the model.
 const OwnersKind = "agentdock/taskloom-owners"
 
 func init() { pluginkit.Register(OwnersKind, NewOwnerFilter) }
 
 // OwnersConfig is built in memory by runtime assembly; Secret never sits on disk.
 type OwnersConfig struct {
-	Account string   `json:"account"`
-	Tenant  string   `json:"tenant"`
-	BaseURL string   `json:"baseUrl"`
-	Secret  string   `json:"secret"`
-	Owners  []string `json:"owners"`
+	StateDir string   `json:"stateDir"`
+	Policy   string   `json:"policy"`
+	Account  string   `json:"account"`
+	Tenant   string   `json:"tenant"`
+	BaseURL  string   `json:"baseUrl"`
+	Secret   string   `json:"secret"`
+	Owners   []string `json:"owners"`
 }
 
 type OwnersDeps struct {
@@ -46,7 +47,9 @@ type OwnerFilter struct {
 	auth          string
 	allowed       map[string]bool
 	http          *http.Client
-	skipped       map[string]string // task -> owner already logged
+	stateDir      string
+	account       string
+	policy        atomic.Value
 }
 
 func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error) {
@@ -68,11 +71,24 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	// Scope task conversations to the server, tenant and Agent. Never use
 	// the rotating secret as part of the key.
 	scope := sha256.Sum256([]byte(strings.TrimRight(cfg.BaseURL, "/") + "\x00" + cfg.Tenant + "\x00" + cfg.Account))
-	return &OwnerFilter{
+	if cfg.Policy == "" {
+		cfg.Policy = "ask"
+	}
+	if !config.ValidPolicy(cfg.Policy) {
+		return nil, errors.New("invalid intake policy")
+	}
+	f := &OwnerFilter{
 		sessionPrefix: fmt.Sprintf("%x-", scope[:16]),
-		inner:         deps.Inner, base: strings.TrimRight(cfg.BaseURL, "/"), auth: "Bearer " + cfg.Secret,
-		allowed: allowed, http: &http.Client{Timeout: 15 * time.Second}, skipped: map[string]string{},
-	}, nil
+		inner:         deps.Inner,
+		base:          strings.TrimRight(cfg.BaseURL, "/"),
+		auth:          "Bearer " + cfg.Secret,
+		allowed:       allowed,
+		http:          &http.Client{Timeout: 15 * time.Second},
+		stateDir:      cfg.StateDir,
+		account:       cfg.Account,
+	}
+	f.SetPolicy(cfg.Policy)
+	return f, nil
 }
 
 func (f *OwnerFilter) PlatformID() string {
@@ -116,13 +132,14 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 		}
 		owner := source.Task.Owner
 		if !f.allowed[owner] && !f.allowed[source.DelegatedBy] {
-			if f.skipped[task] != owner {
-				f.skipped[task] = owner
-				slog.Info("taskloom skip owner", "task", task, "owner", owner)
+			run, err := f.review(ctx, source)
+			if err != nil {
+				slog.Warn("taskloom intake blocked", "task", task, "err", err)
 			}
-			continue
+			if !run || err != nil {
+				continue
+			}
 		}
-		delete(f.skipped, task)
 		// Keep the original task ID for the lookup and the model message.
 		// Only the local conversation address is account-specific.
 		ev = rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: f.sessionPrefix + task})
@@ -131,28 +148,21 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 }
 
 type wakeSource struct {
-	Task struct{ ID, Owner string }
+	Task struct {
+		ID, Owner, ProjectID string
+		BasisVersion         int64
+	}
+	Position            struct{ RoundID string }
+	Assignee, NextActor string
+	ForMe               bool
 	// Only returned by Taskloom when the authenticated Agent's own user
 	// made the current assignment to it. Older servers omit this field.
 	DelegatedBy string
 }
 
 func (f *OwnerFilter) source(ctx context.Context, task string) (wakeSource, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.base+"/tasks?id="+url.QueryEscape(task), nil)
-	if err != nil {
-		return wakeSource{}, err
-	}
-	req.Header.Set("Authorization", f.auth)
-	resp, err := f.http.Do(req)
-	if err != nil {
-		return wakeSource{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return wakeSource{}, fmt.Errorf("GET /tasks?id: HTTP %d", resp.StatusCode)
-	}
 	var rows []wakeSource
-	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+	if err := f.request(ctx, "/tasks?id="+url.QueryEscape(task), "", nil, &rows); err != nil {
 		return wakeSource{}, err
 	}
 	for _, r := range rows {

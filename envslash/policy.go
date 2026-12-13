@@ -1,0 +1,49 @@
+package envslash
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"strings"
+
+	"github.com/lengzhao/AgentDock/config"
+)
+
+type policyCommand struct{ *command }
+
+func (*policyCommand) Name() string { return "policy" }
+func (*policyCommand) Description() string {
+	return "Taskloom 接单策略（仅主人私聊）：self | ask | auto"
+}
+
+const policyHelp = "/policy self 只有我，转给我处理\n/policy ask 先问我（默认）\n/policy auto 直接开始，仅限我负责的未归档项目，其他任务先问我"
+
+func (c *policyCommand) CommandExec(ctx context.Context, args string) (string, error) {
+	if err := c.authorize(ctx); err != nil {
+		return "", err
+	}
+	p := c.p
+	mode := strings.TrimSpace(args)
+	if mode == "" || mode == "help" {
+		return "当前策略 " + p.deps.Intake.Policy() + "\n" + policyHelp, nil
+	}
+	if !config.ValidPolicy(mode) {
+		return policyHelp, nil
+	}
+	return p.withConfig(ctx, func(cfg config.Config, original []byte) (string, error) {
+		tl, ok := cfg.Connection(config.TaskloomKind)
+		if !ok {
+			return "", errors.New("未配置 Taskloom")
+		}
+		tl.Settings["policy"] = mode
+		if current, err := os.ReadFile(p.cfg.Path); err != nil || !bytes.Equal(original, current) {
+			return "", errors.New("配置已变化，请重试")
+		}
+		if err := config.Save(p.cfg.Path, cfg); err != nil {
+			return "", errors.New("策略保存失败，当前策略未变")
+		}
+		p.deps.Intake.SetPolicy(mode)
+		return "Taskloom 接单策略已切换为 " + mode + "，下次唤醒生效。已启动的任务和待回答的问题保持不变。", nil
+	})
+}

@@ -9,7 +9,7 @@ import (
 const taskloomAuthorizationEnv = "AGENTDOCK_TASKLOOM_AUTHORIZATION"
 
 // attachTaskloom adds the Taskloom connection: AgentKit's platform/taskloom
-// behind AgentDock's owner allowlist. It has no chat commands, env slash or
+// behind AgentDock's intake policy. It has no chat commands, env slash or
 // inbound policy: wakes come from Taskloom's authorized change feed, not from
 // people. It returns the node ID to multiplex.
 func attachTaskloom(graph map[string]any, connection config.Platform, secrets Secrets) string {
@@ -24,7 +24,7 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	}
 	graph["platform.taskloom"] = Node{
 		"use":    taskloom.OwnersKind,
-		"config": Node{"baseUrl": base, "secret": secrets.AppSecret, "owners": owners, "account": secrets.AppID, "tenant": connection.Settings["tenant"]},
+		"config": Node{"baseUrl": base, "secret": secrets.AppSecret, "owners": owners, "policy": connection.TaskloomPolicy(), "account": secrets.AppID, "tenant": connection.Settings["tenant"]},
 		"deps":   Node{"inner": "platform.taskloom.feed"},
 	}
 	return "platform.taskloom"

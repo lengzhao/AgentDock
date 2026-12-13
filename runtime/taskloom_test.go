@@ -8,7 +8,9 @@ import (
 
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
+	"github.com/lengzhao/AgentDock/envslash"
 	"github.com/lengzhao/AgentDock/runtime"
+	"github.com/lengzhao/pluginkit/build"
 )
 
 func withTaskloom() config.Config {
@@ -70,9 +72,13 @@ func TestBuildWithTaskloomLeavesNoCredentialInEnvironment(t *testing.T) {
 		}
 	}
 	res := credentials.NewResolver(store, func(string) (string, bool) { return "value", true })
-	runner, _, err := runtime.Build(context.Background(), cfg, layout, res)
+	runner, result, err := runtime.Build(context.Background(), cfg, layout, res)
 	if err != nil || runner == nil {
 		t.Fatalf("assembly with taskloom: %v", err)
+	}
+	provider, ok := build.GetByID[*envslash.Provider](result, "env.default")
+	if !ok || len(provider.Commands()) != 2 || provider.Commands()[1].Name() != "policy" {
+		t.Fatal("missing owner policy command")
 	}
 	if _, set := os.LookupEnv("AGENTDOCK_TASKLOOM_AUTHORIZATION"); set {
 		t.Fatal("credential left in process environment")

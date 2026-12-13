@@ -33,9 +33,14 @@ type Config struct {
 	AccessPath string `json:"accessPath"`
 	Platform   string `json:"platform"`
 }
+type Intake interface {
+	Policy() string
+	SetPolicy(string)
+}
 type Deps struct {
-	Store credentials.Store `json:"store"`
-	Inner ingress.Policy    `json:"inner,omitempty"`
+	Intake Intake            `json:"intake,omitempty"`
+	Store  credentials.Store `json:"store"`
+	Inner  ingress.Policy    `json:"inner,omitempty"`
 }
 type Provider struct {
 	cfg     Config
@@ -62,7 +67,14 @@ func (p *Provider) UseCredentialStore(store credentials.Store) error {
 	p.deps.Store = store
 	return nil
 }
-func (p *Provider) Commands() []agentkit.Command    { return []agentkit.Command{&command{p: p}} }
+func (p *Provider) Commands() []agentkit.Command {
+	env := &command{p: p}
+	commands := []agentkit.Command{env}
+	if p.deps.Intake != nil {
+		commands = append(commands, &policyCommand{env})
+	}
+	return commands
+}
 func privacyKey(platform, user, chat string) string { return platform + "\x00" + user + "\x00" + chat }
 func (p *Provider) Evaluate(ctx context.Context, in ingress.Input) (ingress.Decision, error) {
 	var decision ingress.Decision
@@ -142,7 +154,12 @@ func (c *command) CommandExec(ctx context.Context, args string) (string, error) 
 	default:
 		return help, nil
 	}
-	p := c.p
+	return c.p.withConfig(ctx, func(cfg config.Config, original []byte) (string, error) {
+		return c.p.runEnv(ctx, cfg, original, sub, id, key, value)
+	})
+}
+
+func (p *Provider) withConfig(ctx context.Context, run func(config.Config, []byte) (string, error)) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	lock, err := os.OpenFile(p.cfg.Path+".lock", os.O_CREATE|os.O_RDWR, 0600)
@@ -175,6 +192,10 @@ func (c *command) CommandExec(ctx context.Context, args string) (string, error) 
 	if err != nil {
 		return "", errors.New("配置无效，请在本机运行 config validate")
 	}
+	return run(cfg, original)
+}
+
+func (p *Provider) runEnv(ctx context.Context, cfg config.Config, original []byte, sub, id, key, value string) (string, error) {
 	index := -1
 	for i := range cfg.Agents {
 		if cfg.Agents[i].ID == id {
