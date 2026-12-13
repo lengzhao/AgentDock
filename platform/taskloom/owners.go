@@ -16,8 +16,8 @@ import (
 	"github.com/lengzhao/pluginkit"
 )
 
-// OwnersKind wraps AgentKit's platform/taskloom so that only tasks owned by
-// an allowed Taskloom user reach the agent. Anyone who can assign the Agent a
+// OwnersKind wraps AgentKit's platform/taskloom so that only tasks owned or
+// explicitly delegated to their own Agent by an allowed user reach it. Anyone who can assign the Agent a
 // task could otherwise drive this machine through an auto-approving agent.
 const OwnersKind = "agentdock/taskloom-owners"
 
@@ -34,8 +34,8 @@ type OwnersDeps struct {
 	Inner agentkit.Platform `json:"inner"`
 }
 
-// OwnerFilter drops wakes for tasks whose owner is not allowed. It reads the
-// owner with the Agent's own credential, so it sees only what the Agent sees.
+// OwnerFilter checks the current owner and delegation on every wake
+// with the Agent's own credential, so it sees only what the Agent sees.
 type OwnerFilter struct {
 	inner   agentkit.Platform
 	base    string
@@ -84,7 +84,7 @@ func (f *OwnerFilter) Send(ctx context.Context, out agentkit.OutboundEvent) erro
 	return f.inner.Send(ctx, out)
 }
 
-// Receive passes on wakes for allowed owners only. A task whose owner cannot
+// Receive passes on wakes for trusted tasks only. A task whose source cannot
 // be read is dropped (fail closed); its next change wakes it again.
 func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error) {
 	for {
@@ -98,7 +98,7 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 			continue
 		}
 		task := target.ChannelID
-		owner, err := f.owner(ctx, task)
+		source, err := f.source(ctx, task)
 		if err != nil {
 			if ctx.Err() != nil {
 				return agentkit.MessageEvent{}, ctx.Err()
@@ -106,7 +106,8 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 			slog.Warn("taskloom owner lookup failed; wake dropped", "task", task, "err", err)
 			continue
 		}
-		if !f.allowed[owner] {
+		owner := source.Task.Owner
+		if !f.allowed[owner] && !f.allowed[source.DelegatedBy] {
 			if f.skipped[task] != owner {
 				f.skipped[task] = owner
 				slog.Info("taskloom skip owner", "task", task, "owner", owner)
@@ -118,30 +119,37 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 	}
 }
 
-func (f *OwnerFilter) owner(ctx context.Context, task string) (string, error) {
+type wakeSource struct {
+	Task struct{ ID, Owner string }
+	// Only returned by Taskloom when the authenticated Agent's own user
+	// made the current assignment to it. Older servers omit this field.
+	DelegatedBy string
+}
+
+func (f *OwnerFilter) source(ctx context.Context, task string) (wakeSource, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.base+"/tasks?id="+url.QueryEscape(task), nil)
 	if err != nil {
-		return "", err
+		return wakeSource{}, err
 	}
 	req.Header.Set("Authorization", f.auth)
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return "", err
+		return wakeSource{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET /tasks?id: HTTP %d", resp.StatusCode)
+		return wakeSource{}, fmt.Errorf("GET /tasks?id: HTTP %d", resp.StatusCode)
 	}
-	var rows []struct{ Task struct{ ID, Owner string } }
+	var rows []wakeSource
 	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
-		return "", err
+		return wakeSource{}, err
 	}
 	for _, r := range rows {
-		if r.Task.ID == task {
-			return r.Task.Owner, nil
+		if r.Task.ID == task && r.Task.Owner != "" {
+			return r, nil
 		}
 	}
-	return "", errors.New("task not readable")
+	return wakeSource{}, errors.New("task not readable")
 }
 
 // neutralWake drops AgentKit's instruction to call finish, a tool that only

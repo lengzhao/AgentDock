@@ -91,3 +91,22 @@ func TestOwnerFilterKeepsPlatformID(t *testing.T) {
 		t.Fatalf("id = %q", id)
 	}
 }
+
+func TestOwnerFilterRechecksDelegation(t *testing.T) {
+	replies := make(chan string, 3)
+	replies <- `[{"Task":{"ID":"A","Owner":"other"},"DelegatedBy":"stranger"}]`
+	replies <- `[{"Task":{"ID":"A","Owner":"other"},"DelegatedBy":"admin"}]`
+	replies <- `[{"Task":{"ID":"A","Owner":"other"}}]`
+	close(replies)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(<-replies))
+	}))
+	defer srv.Close()
+	p := filterFor(t, srv.URL+"/v1", wake("A"), wake("A"), wake("A"))
+	if _, err := p.Receive(context.Background()); err != nil || len(replies) != 1 {
+		t.Fatal("expected only second wake to pass", err)
+	}
+	if _, err := p.Receive(context.Background()); err != context.Canceled {
+		t.Fatal("stale delegation accepted", err)
+	}
+}

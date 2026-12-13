@@ -10,7 +10,7 @@ import (
 // human chat, so it cannot be the primary platform.
 const TaskloomKind = "taskloom"
 
-// TaskloomOwners returns the task owners whose tasks may wake the agent,
+// TaskloomOwners returns the users trusted for task ownership or delegation to their own agent,
 // parsed from the comma-separated settings.owners (trimmed, de-duplicated).
 func (p Platform) TaskloomOwners() []string {
 	var out []string
