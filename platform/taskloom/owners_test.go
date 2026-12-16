@@ -133,3 +133,30 @@ func TestAccountSessionIsolation(t *testing.T) {
 		t.Fatal("account session collision")
 	}
 }
+
+type intakeOutcome struct {
+	queuePlatform
+	result agentkit.OutboundEvent
+}
+
+func (q *intakeOutcome) Send(_ context.Context, out agentkit.OutboundEvent) error {
+	q.result = out
+	return nil
+}
+func TestIntakeDeniedDoesNotRetry(t *testing.T) {
+	for _, code := range []int{401, 403, 404, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
+		q := &intakeOutcome{}
+		q.events = []agentkit.MessageEvent{wake("A")}
+		filter, err := NewOwnerFilter(OwnersConfig{BaseURL: srv.URL, Secret: "s", Owners: []string{"alice"}}, OwnersDeps{Inner: q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		filter.Receive(context.Background())
+		srv.Close()
+		var v struct{ Failed, Cancelled bool }
+		if q.result.Type != agentkit.EventTurnEnd || json.Unmarshal(q.result.Data, &v) != nil || v.Failed != (code == 503) || v.Cancelled != (code != 503) {
+			t.Fatalf("%d: %s", code, q.result.Data)
+		}
+	}
+}

@@ -246,6 +246,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		for _, connection := range extras {
 			if connection.Kind == config.TaskloomKind {
 				platformIDs = append(platformIDs, attachTaskloom(graph, connection, secrets.Platforms[connection.Kind]))
+				graph["platform.taskloom.feed"].(Node)["config"].(Node)["stateDir"] = filepath.Join(layout.StateDir, "taskloom-work")
 				graph["platform.taskloom"].(Node)["config"].(Node)["stateDir"] = filepath.Join(layout.StateDir, "approvals")
 				continue
 			}

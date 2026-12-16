@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentDock · 运行看板</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#192739;font:14px/1.6 system-ui,sans-serif}main,header>div{max-width:1100px;margin:auto;padding:0 24px}header{background:#14273a;color:white}header>div,nav,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{height:66px}header b{font-size:20px}header span{color:#afc3d8}header small{margin-left:auto}h1{font-size:26px;margin:32px 0 4px}p,small{color:#657387}input,select,button{padding:9px 14px;border-radius:7px;background:white;color:inherit;border:1px solid #d6dee6;font:inherit}button{cursor:pointer;background:#087568;color:white;border:0}button:hover{background:#09584f}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:24px 0}article,.table{background:white;border:1px solid #dee4ea;border-radius:12px;overflow:auto}article{padding:16px;color:#607185}article b{display:block;font-size:28px;color:#17344b}nav{margin:18px 0}nav input{flex:1;min-width:140px}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 16px;border-bottom:1px solid #edf0f3;white-space:nowrap}th{font-size:12px;color:#657387;background:#fafbfc}td:first-child{font:13px monospace;max-width:400px;overflow:hidden;text-overflow:ellipsis}td small{display:block}em{font-style:normal;padding:4px 10px;border-radius:50px;background:#eef2f6;color:#496079}em.running{background:#dcf6ed;color:#076c54}em.failed,em.interrupted,em.unfinished{background:#fee8d9;color:#9e380b}button:disabled{opacity:.5}#msg{color:#a84319}
+</style>
+<header><div><b>AgentDock</b><span>运行看板</span><small id="stamp"></small></div></header>
+<main><h1>会话与恢复</h1>
+<p id="info">仅限本机访问。使用 AGENTDOCK_DEBUG_TOKEN 查看运行记录。</p>
+<form id="login"><input type="password" id="key" placeholder="调试访问令牌" autocomplete="off" required><button>连接</button></form>
+<div id="msg" role="status"></div>
+<section id="panel" hidden><div id="cards"></div>
+<nav><input id="query" placeholder="搜索任务或会话 ID"><select id="filter"><option value="">Taskloom 工作请求</option><option value="errors">需要关注</option><option value="history">全部会话历史</option></select><button id="refresh">刷新</button></nav>
+<div class="table"><table><thead><tr><th>任务 / 会话</th><th>最近记录</th><th>更新时间</th><th>重试次数</th><th>恢复操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p>工作请求按账号区分。运行记录不证明外部工具仍在运行或已停止。历史仅展示本地会话文件与写入时间。</p></section></main>
+<script>
+const $=id=>document.getElementById(id), names={running:'已派发',checking:'核对中',retry:'等待重试',interrupted:'中断',failed:'失败',unfinished:'未收尾',idle:'空闲',queued:'待派发',stopping:'正在停止',stopped:'已停止',history:'会话历史',waiting:'等待中'};
+let token='',data=[],timer;
+function add(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+const issue=r=>['failed','unfinished','interrupted'].includes(r.Status);
+function draw(){
+ $('cards').replaceChildren();const work=data.filter(r=>r.Status!=='history');
+ for(const [label,n] of [['工作请求',work.length],['已派发',work.filter(r=>r.Status==='running').length],['等待重试',work.filter(r=>r.Status==='retry').length],['需要关注',work.filter(issue).length]])add(add($('cards'),'article',label),'b',n);
+ $('rows').replaceChildren();let f=$('filter').value;
+ for(const r of data){
+ if(!r.ID.toLowerCase().includes($('query').value.trim().toLowerCase())||!(f==='errors'?issue(r):f==='history'?r.Status==='history':r.Status!=='history'))continue;
+ const tr=add($('rows'),'tr',''),td=add(tr,'td',r.ID);td.title=r.ID;
+ if(r.Scope!=='history')add(td,'small',r.Scope.slice(0,8)+' · 事件 '+r.Sequence);
+ add(add(tr,'td',''),'em',(names[r.Status]||r.Status)+(r.Waiting&&r.Status!=='waiting'?' · 等待中':'')).className=r.Status;
+ add(tr,'td',new Date(r.Updated).toLocaleString());add(tr,'td',r.Status==='history'?'—':r.Retries);
+ const action=add(tr,'td','');
+ if(issue(r))add(action,'button','请求恢复').onclick=async e=>{
+ if(!confirm('请确认旧进程和外部工具已停止，并核对已有操作。确认后请求恢复？'))return;
+ e.target.disabled=true;
+ try{await api('retry',{method:'POST',body:JSON.stringify({Scope:r.Scope,Revision:r.Revision,Stopped:true})});$('msg').textContent='已请求恢复，等待重新核对任务资格。'}catch(err){$('msg').textContent=err.message}
+ };
+ }
+ if(!$('rows').children.length)add(add($('rows'),'tr',''),'td','暂无匹配的记录').colSpan=5;
+}
+async function api(path,opts={}){const res=await fetch('/debug/'+path,{...opts,headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('请求失败 · '+res.status);return res}
+async function refresh(){clearTimeout(timer);try{const d=await(await api('sessions')).json();data=d.Sessions;$('login').hidden=true;$('login').style.display='none';$('panel').hidden=false;$('info').textContent='已配置平台 · '+d.Platforms.join(' / ');$('stamp').textContent='更新于 '+new Date().toLocaleTimeString();draw();timer=setTimeout(refresh,5000)}catch(e){$('msg').textContent=e.message;$('login').hidden=false;$('login').style.display='flex'}}
+$('login').onsubmit=e=>{e.preventDefault();token=$('key').value;$('key').value='';$('msg').textContent='';refresh()};
+$('query').oninput=$('filter').onchange=draw;$('refresh').onclick=refresh;
+</script></html>

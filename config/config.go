@@ -121,7 +121,9 @@ type Runtime struct {
 	SessionScope string `yaml:"sessionScope"`
 	// DefaultAgent is the agent used when a new session starts.
 	DefaultAgent string `yaml:"defaultAgent"`
-	// MaxConcurrentTurns caps cross-session parallelism.
+	// DebugPort serves the local session inspector on 127.0.0.1 only. Zero disables it.
+	DebugPort int `yaml:"debugPort,omitempty"`
+	// MaxConcurrentTurns is an optional explicit cap. Zero is uncapped.
 	MaxConcurrentTurns int `yaml:"maxConcurrentTurns"`
 	// WorkDir is the directory agents operate in, relative to the instance dir.
 	WorkDir string `yaml:"workDir"`
@@ -148,7 +150,7 @@ func Default() Config {
 		},
 		Runtime: Runtime{
 			SessionScope:       "thread",
-			MaxConcurrentTurns: 4,
+			MaxConcurrentTurns: 0,
 			WorkDir:            "work",
 		},
 		Service: Service{
@@ -319,9 +321,7 @@ func (c *Config) applyDefaults() {
 	if c.Runtime.WorkDir == "" {
 		c.Runtime.WorkDir = "work"
 	}
-	if c.Runtime.MaxConcurrentTurns == 0 {
-		c.Runtime.MaxConcurrentTurns = 4
-	}
+
 	if c.Service.Label == "" {
 		c.Service.Label = "io.agentdock.agent"
 	}
@@ -413,6 +413,9 @@ func (c Config) Validate() error {
 	case "channel", "thread", "user":
 	default:
 		return fmt.Errorf("runtime.sessionScope must be channel, thread, or user, got %q", c.Runtime.SessionScope)
+	}
+	if c.Runtime.DebugPort < 0 || c.Runtime.DebugPort > 65535 {
+		return errors.New("runtime.debugPort must be 0..65535")
 	}
 	if c.Runtime.MaxConcurrentTurns < 0 {
 		return errors.New("runtime.maxConcurrentTurns must not be negative")

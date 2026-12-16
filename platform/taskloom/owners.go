@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/lengzhao/agentkit/runtime/ingress"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -122,11 +123,28 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 			continue
 		}
 		task := target.ChannelID
+		delivery, _ := ingress.EventDeliveryFrom(ev.Envelope.Metadata)
+		if delivery != nil && delivery.Type == "task.stop" {
+			return rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: f.sessionPrefix + task}), nil
+		}
+		finish := func(failed bool) {
+			if delivery != nil && delivery.Type == "task.update" {
+				return
+			}
+			data := []byte(`{"cancelled":true}`)
+			if failed {
+				data = []byte(`{"failed":true}`)
+			}
+			if err := f.inner.Send(ctx, agentkit.OutboundEvent{Type: agentkit.EventTurnEnd, Route: ev.Envelope.Route, Data: data}); err != nil {
+				slog.Warn("taskloom intake outcome failed", "err", err)
+			}
+		}
 		source, err := f.source(ctx, task)
 		if err != nil {
 			if ctx.Err() != nil {
 				return agentkit.MessageEvent{}, ctx.Err()
 			}
+			finish(!errors.Is(err, errIntakeDenied))
 			slog.Warn("taskloom owner lookup failed; wake dropped", "task", task, "err", err)
 			continue
 		}
@@ -137,6 +155,7 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 				slog.Warn("taskloom intake blocked", "task", task, "err", err)
 			}
 			if !run || err != nil {
+				finish(false)
 				continue
 			}
 		}
@@ -170,7 +189,7 @@ func (f *OwnerFilter) source(ctx context.Context, task string) (wakeSource, erro
 			return r, nil
 		}
 	}
-	return wakeSource{}, errors.New("task not readable")
+	return wakeSource{}, errIntakeDenied
 }
 
 // neutralWake drops AgentKit's instruction to call finish, a tool that only
