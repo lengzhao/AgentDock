@@ -134,6 +134,14 @@ func (m *mainRoot) Run(parent context.Context) (resultErr error) {
 		logger.Info("purged old task records", "count", n)
 	}
 
+	if cfg.Runtime.DebugPort != 0 {
+		closeDebug, err := serveDebug(cfg, paths)
+		if err != nil {
+			return err
+		}
+		defer closeDebug()
+		logger.Info("session inspector listening", "port", cfg.Runtime.DebugPort)
+	}
 	store, err := credentialstore.Open(m.cfg.CredentialStoreKind)
 	if err != nil {
 		return err

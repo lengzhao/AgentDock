@@ -30,6 +30,8 @@ func (f *OwnerFilter) SetPolicy(mode string) {
 	}
 }
 
+var errIntakeDenied = errors.New("taskloom access denied")
+
 func (f *OwnerFilter) request(ctx context.Context, path, key string, input, output any) error {
 	method := http.MethodGet
 	var data []byte
@@ -55,6 +57,9 @@ func (f *OwnerFilter) request(ctx context.Context, path, key string, input, outp
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: HTTP %d", errIntakeDenied, resp.StatusCode)
+	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s %s: HTTP %d", method, req.URL.Path, resp.StatusCode)
 	}
