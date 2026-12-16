@@ -6,7 +6,7 @@ require (
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.11.0
-	github.com/lengzhao/agentkit v0.4.55-0.20261216092137-c79b75fe6c38
+	github.com/lengzhao/agentkit v0.4.55
 	github.com/lengzhao/pluginkit v0.2.1
 	github.com/mark3labs/mcp-go v1.0.0
 	github.com/mdp/qrterminal/v3 v3.2.1
