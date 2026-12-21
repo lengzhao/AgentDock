@@ -160,3 +160,12 @@ func TestIntakeDeniedDoesNotRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestServerRouteWithoutOwnerLookup(t *testing.T) {
+	r := accountRoute{&queuePlatform{[]agentkit.MessageEvent{wake("sibling")}}, "account-"}
+	ev, err := r.Receive(context.Background())
+	target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
+	if err != nil || !ok || target.ChannelID != "account-sibling" {
+		t.Fatalf("route %v %v", target, err)
+	}
+}

@@ -28,6 +28,10 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 		"use":    "platform/taskloom",
 		"config": Node{"baseUrl": base, "authorizationEnv": authorizationEnv(connection)},
 	}
+	if connection.TaskloomPolicy() == "server" {
+		graph[id] = Node{"use": taskloom.RouteKind, "config": Node{"prefix": taskloom.SessionPrefix(base, connection.Settings["tenant"], secrets.AppID)}, "deps": Node{"inner": id + ".feed"}}
+		return id
+	}
 	owners := make([]any, 0)
 	for _, o := range connection.TaskloomOwners() {
 		owners = append(owners, o)

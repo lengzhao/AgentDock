@@ -9,6 +9,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/lengzhao/AgentDock/platform/taskloom"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -251,11 +252,13 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 				id := attachTaskloom(graph, connection, secrets.Platforms[key])
 				platformIDs = append(platformIDs, id)
 				dir := connection.TaskloomStateDir(layout.StateDir)
-				if key != config.TaskloomKind {
+				if connection.TaskloomPolicy() != "server" && key != config.TaskloomKind {
 					namedIntakes = append(namedIntakes, id)
 				}
 				graph[id+".feed"].(Node)["config"].(Node)["stateDir"] = filepath.Join(dir, "taskloom-work")
-				graph[id].(Node)["config"].(Node)["stateDir"] = filepath.Join(dir, "approvals")
+				if connection.TaskloomPolicy() != "server" {
+					graph[id].(Node)["config"].(Node)["stateDir"] = filepath.Join(dir, "approvals")
+				}
 				continue
 			}
 			single := cfg.AsSinglePlatform(connection.Kind)
@@ -297,7 +300,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			if index > 0 {
 				commandID, envID = "commands."+connection.Kind, "env."+connection.Kind
 			}
-			if _, ok := graph["platform.taskloom"]; ok {
+			if base, ok := graph["platform.taskloom"]; ok && base.(Node)["use"] == taskloom.OwnersKind {
 				deps := graph[envID].(Node)["deps"].(Node)
 				deps["intake"] = "platform.taskloom"
 				if len(namedIntakes) > 0 {

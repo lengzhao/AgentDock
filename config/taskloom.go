@@ -58,14 +58,14 @@ func validateTaskloom(p Platform) error {
 	if name := p.Settings["instance"]; name != "" && !ValidTaskloomInstance(name) {
 		return errors.New("invalid Taskloom instance name")
 	}
-	if !ValidPolicy(p.TaskloomPolicy()) {
-		return errors.New("taskloom settings.policy must be self, ask or auto")
+	if p.TaskloomPolicy() != "server" && !ValidPolicy(p.TaskloomPolicy()) {
+		return errors.New("taskloom settings.policy must be server, self, ask or auto")
 	}
 	base := p.Settings["baseUrl"]
 	if !(strings.HasPrefix(base, "http://") || strings.HasPrefix(base, "https://")) || !strings.HasSuffix(base, "/v1") {
 		return errors.New("taskloom settings.baseUrl must be an http(s) URL ending in /v1")
 	}
-	if len(p.TaskloomOwners()) == 0 {
+	if p.TaskloomPolicy() != "server" && len(p.TaskloomOwners()) == 0 {
 		return errors.New("taskloom settings.owners must list at least one task owner")
 	}
 	return nil
