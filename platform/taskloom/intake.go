@@ -71,7 +71,19 @@ func (f *OwnerFilter) request(ctx context.Context, path, key string, input, outp
 
 // Owners can include aliases. Never pick the first one as a handoff target.
 func (f *OwnerFilter) human(ctx context.Context) (string, error) {
-	q := url.Values{"kind": {"agent"}, "q": {f.account}}
+	human, err := f.listedOwner(ctx, f.account)
+	if err == nil && human == "" {
+		return "", errors.New("no verified listed human for agent")
+	}
+	return human, err
+}
+
+// Only an exact active Agent in this credential's tenant can establish ownership.
+func (f *OwnerFilter) listedOwner(ctx context.Context, subject string) (string, error) {
+	if subject == "" {
+		return "", nil
+	}
+	q := url.Values{"kind": {"agent"}, "q": {subject}}
 	for {
 		var page struct {
 			Items []struct{ Subject, Kind, OwnerID string }
@@ -81,12 +93,12 @@ func (f *OwnerFilter) human(ctx context.Context) (string, error) {
 			return "", err
 		}
 		for _, m := range page.Items {
-			if m.Subject == f.account && m.Kind == "agent" && f.allowed[m.OwnerID] {
+			if m.Subject == subject && m.Kind == "agent" && f.allowed[m.OwnerID] {
 				return m.OwnerID, nil
 			}
 		}
 		if page.Next == "" || page.Next <= q.Get("after") {
-			return "", errors.New("no verified listed human for agent")
+			return "", nil
 		}
 		q.Set("after", page.Next)
 	}
@@ -151,12 +163,27 @@ func (f *OwnerFilter) consume(key string) (bool, error) {
 }
 
 func (f *OwnerFilter) review(ctx context.Context, s wakeSource) (bool, error) {
-	if f.account == "" || !s.ForMe || s.NextActor != "assignee" || s.Assignee != f.account || s.Position.RoundID == "" || s.Task.BasisVersion < 1 {
+	if f.account == "" {
 		return false, nil
 	}
 	human, err := f.human(ctx)
 	if err != nil {
 		return false, err
+	}
+	// An Agent may review its own subtasks or delegate to a sibling.
+	// Verify both identities at each wake, even if several humans are listed.
+	if s.Task.Owner == f.account {
+		return true, nil
+	}
+	other, err := f.listedOwner(ctx, s.Task.Owner)
+	if err != nil {
+		return false, err
+	}
+	if other == human {
+		return true, nil
+	}
+	if !s.ForMe || s.NextActor != "assignee" || s.Assignee != f.account || s.Position.RoundID == "" || s.Task.BasisVersion < 1 {
+		return false, nil
 	}
 	mode := f.Policy()
 	path := "/tasks/" + url.PathEscape(s.Task.ID)

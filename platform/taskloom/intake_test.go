@@ -120,3 +120,31 @@ func TestIntakeDecisions(t *testing.T) {
 	v.Assignee = "other"
 	check(false, "")
 }
+
+func TestSharedHumanOwner(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/people" || r.Header.Get("Authorization") != "Bearer secret" {
+			t.Error("unexpected request")
+			w.WriteHeader(403)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"Items": []map[string]string{
+			{"Subject": "atlas", "Kind": "agent", "OwnerID": "alice"},
+			{"Subject": "arch", "Kind": "agent", "OwnerID": "alice"},
+			{"Subject": "other", "Kind": "agent", "OwnerID": "bob"},
+		}})
+	}))
+	defer srv.Close()
+	p, err := NewOwnerFilter(OwnersConfig{Account: "arch", BaseURL: srv.URL, Owners: []string{"alice", "bob"}, Secret: "secret"}, OwnersDeps{Inner: &queuePlatform{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, want := range map[string]bool{"arch": true, "atlas": true, "other": false, "atl": false, "unknown": false} {
+		var v wakeSource
+		v.Task.Owner = who
+		got, err := p.(*OwnerFilter).review(t.Context(), v)
+		if err != nil || got != want {
+			t.Fatalf("%s: %v %v", who, got, err)
+		}
+	}
+}

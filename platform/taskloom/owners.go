@@ -212,3 +212,43 @@ func neutralWake(ev agentkit.MessageEvent) agentkit.MessageEvent {
 	ev.Message.Content = parts
 	return ev
 }
+
+// RouteKind isolates accounts without interpreting Taskloom's decisions.
+const RouteKind = "agentdock/taskloom-route"
+
+type RouteConfig struct {
+	Prefix string `json:"prefix"`
+}
+type accountRoute struct {
+	inner  agentkit.Platform
+	prefix string
+}
+
+func init() {
+	pluginkit.Register(RouteKind, func(c RouteConfig, d OwnersDeps) (agentkit.Platform, error) {
+		if c.Prefix == "" || d.Inner == nil {
+			return nil, errors.New("missing taskloom account route")
+		}
+		return &accountRoute{d.Inner, c.Prefix}, nil
+	})
+}
+func (r *accountRoute) PlatformID() string { return "taskloom" }
+func (r *accountRoute) SetPlatformInstance(instance string) {
+	if s, ok := r.inner.(agentkit.PlatformInstanceSetter); ok {
+		s.SetPlatformInstance(instance)
+	}
+}
+func (r *accountRoute) Send(ctx context.Context, out agentkit.OutboundEvent) error {
+	return r.inner.Send(ctx, out)
+}
+func (r *accountRoute) Receive(ctx context.Context) (agentkit.MessageEvent, error) {
+	ev, err := r.inner.Receive(ctx)
+	if err != nil {
+		return ev, err
+	}
+	target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
+	if !ok || target.ChannelID == "" {
+		return agentkit.MessageEvent{}, errors.New("missing taskloom task id")
+	}
+	return neutralWake(rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: r.prefix + target.ChannelID})), nil
+}

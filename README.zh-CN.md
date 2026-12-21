@@ -130,7 +130,7 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 | `/taskloom policy ask` | 先问我（默认）。在 Taskloom 里选「交给 Agent」授权这一次，或选「自己处理」接手。 |
 | `/taskloom policy auto` | 直接开始。仅对我负责且未归档的项目自动执行，其他项目和无项目任务仍需确认。 |
 
-名单 `settings.owners` 内的负责人和 Taskloom 验证过的名单内本人转交仍可直接唤醒。其他分配通过成员目录核对 Agent 所属人，所属人须在名单内。无法核实时不执行。策略仅适用于任务分配，外部任务单独向 Agent 提问不会自动触发代答。
+名单 `settings.owners` 内的负责人和 Taskloom 验证过的名单内本人转交仍可直接唤醒。任务负责人为 Agent 时，若成员目录确认它与当前 Agent 同属名单内的同一人，也直接唤醒（含本人负责的子任务验收）。其他分配通过成员目录核对 Agent 所属人，所属人须在名单内。无法核实时不执行。策略仅适用于任务分配，外部任务单独向 Agent 提问不会自动触发代答。
 
 确认采用 Taskloom 原生问题，会把被询问人加入任务参与者，提问和回答对任务读者可见。任务轮次、需求版本或时间线发生变化时可能需要再次确认。只在信任任务内容时允许使用本机账号与文件。该策略控制自动唤醒，无法隔离已运行会话中的其他工具调用。
 
@@ -139,3 +139,5 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 设置 `runtime.debugPort` 为本机空闲端口（默认 0 关闭），启动前通过环境变量 `AGENTDOCK_DEBUG_TOKEN` 传入至少 24 字符的随机令牌。打开 `http://127.0.0.1:<端口>/debug/` 输入令牌。平台配置不代表实时在线。看板只展示本地会话和任务执行记录。确认旧进程及外部操作已停止后才能手动重试，恢复前会重新检查 Taskloom 待办。
 
 每个任务独立会话。`runtime.maxConcurrentTurns` 为 0 时不设全局并发上限，已有正数配置仍生效。Taskloom 提供等待条件编辑和解除入口。
+
+Taskloom 服务端唤醒模式使用 settings.policy=server，可省略 owners。仅用于由 Taskloom 校验任务来源和下一处理人的服务。此模式跳过本地接单与审批，保留账号会话和凭证隔离。旧 self、ask、auto 连接仍走本地策略。
