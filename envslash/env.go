@@ -37,10 +37,15 @@ type Intake interface {
 	Policy() string
 	SetPolicy(string)
 }
+type NamedIntake interface {
+	Intake
+	IntakeName() string
+}
 type Deps struct {
-	Intake Intake            `json:"intake,omitempty"`
-	Store  credentials.Store `json:"store"`
-	Inner  ingress.Policy    `json:"inner,omitempty"`
+	NamedIntakes []NamedIntake     `json:"namedIntakes,omitempty"`
+	Intake       Intake            `json:"intake,omitempty"`
+	Store        credentials.Store `json:"store"`
+	Inner        ingress.Policy    `json:"inner,omitempty"`
 }
 type Provider struct {
 	cfg     Config

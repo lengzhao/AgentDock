@@ -24,6 +24,7 @@ var debugHTML []byte
 type inspector struct {
 	dir, sessions, token string
 	platforms            []string
+	namedDirs            map[string]string
 }
 type workSummary struct {
 	Status       string
@@ -34,7 +35,8 @@ type workSummary struct {
 	Waiting      bool
 }
 type sessionRow struct {
-	ID, Scope, Revision string
+	ID, Scope, Revision, Connection string
+	retryBase                       string
 	workSummary
 }
 
@@ -47,7 +49,12 @@ func serveDebug(cfg config.Config, paths config.Paths) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	ui := inspector{filepath.Join(paths.StateDir, "taskloom-work"), filepath.Join(paths.InstanceDir, "sessions"), secret, cfg.PlatformNames()}
+	ui := inspector{dir: filepath.Join(paths.StateDir, "taskloom-work"), sessions: filepath.Join(paths.InstanceDir, "sessions"), token: secret, platforms: cfg.PlatformNames(), namedDirs: map[string]string{}}
+	for _, p := range cfg.Platforms {
+		if p.Kind == config.TaskloomKind && p.Settings["instance"] != "" {
+			ui.namedDirs[p.ConnectionKey()] = filepath.Join(p.TaskloomStateDir(paths.StateDir), "taskloom-work")
+		}
+	}
 	server := &http.Server{Handler: ui, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(listener) }()
@@ -58,25 +65,35 @@ func serveDebug(cfg config.Config, paths config.Paths) (func(), error) {
 // message bodies, model arguments, credentials or raw tool results.
 func (ui inspector) rows() ([]sessionRow, error) {
 	out := []sessionRow{}
-	entries, err := os.ReadDir(ui.dir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+	dirs := map[string]string{config.TaskloomKind: ui.dir}
+	for key, dir := range ui.namedDirs {
+		dirs[key] = dir
 	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(ui.dir, entry.Name()))
-		if err != nil {
+	for key, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		var data struct{ Tasks map[string]workSummary }
-		if err = json.Unmarshal(b, &data); err != nil {
-			return nil, err
-		}
-		for id, w := range data.Tasks {
-			rev := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d", id, w.Sequence, w.Updated.UnixNano()))))
-			out = append(out, sessionRow{id, entry.Name(), rev, w})
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				return nil, err
+			}
+			var data struct{ Tasks map[string]workSummary }
+			if err = json.Unmarshal(b, &data); err != nil {
+				return nil, err
+			}
+			for id, w := range data.Tasks {
+				rev := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d", id, w.Sequence, w.Updated.UnixNano()))))
+				scope := entry.Name()
+				if key != config.TaskloomKind {
+					scope = key + "/" + scope
+				}
+				out = append(out, sessionRow{ID: id, Scope: scope, Connection: key, Revision: rev, workSummary: w, retryBase: filepath.Join(dir, entry.Name())})
+			}
 		}
 	}
 	files, err := os.ReadDir(ui.sessions)
@@ -145,7 +162,7 @@ func (ui inspector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// The adapter compares revision and rechecks Taskloom before dispatch.
-			path := filepath.Join(ui.dir, row.Scope+"."+row.Revision+".retry")
+			path := row.retryBase + "." + row.Revision + ".retry"
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err == nil {
 				_ = f.Close()

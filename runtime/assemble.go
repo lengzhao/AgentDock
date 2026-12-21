@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lengzhao/agentkit"
 	_ "github.com/lengzhao/agentkit/plugins"
@@ -241,13 +242,20 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 	graph["runner.default"].(Node)["deps"].(Node)["init"] = []any{"env.default"}
 
 	if extras := cfg.AdditionalPlatforms(); len(extras) > 0 {
+		var namedIntakes []any
 		platformIDs := []any{"platform.main"}
 		initializers := []any{"env.default"}
 		for _, connection := range extras {
 			if connection.Kind == config.TaskloomKind {
-				platformIDs = append(platformIDs, attachTaskloom(graph, connection, secrets.Platforms[connection.Kind]))
-				graph["platform.taskloom.feed"].(Node)["config"].(Node)["stateDir"] = filepath.Join(layout.StateDir, "taskloom-work")
-				graph["platform.taskloom"].(Node)["config"].(Node)["stateDir"] = filepath.Join(layout.StateDir, "approvals")
+				key := connection.ConnectionKey()
+				id := attachTaskloom(graph, connection, secrets.Platforms[key])
+				platformIDs = append(platformIDs, id)
+				dir := connection.TaskloomStateDir(layout.StateDir)
+				if key != config.TaskloomKind {
+					namedIntakes = append(namedIntakes, id)
+				}
+				graph[id+".feed"].(Node)["config"].(Node)["stateDir"] = filepath.Join(dir, "taskloom-work")
+				graph[id].(Node)["config"].(Node)["stateDir"] = filepath.Join(dir, "approvals")
 				continue
 			}
 			single := cfg.AsSinglePlatform(connection.Kind)
@@ -290,7 +298,11 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 				commandID, envID = "commands."+connection.Kind, "env."+connection.Kind
 			}
 			if _, ok := graph["platform.taskloom"]; ok {
-				graph[envID].(Node)["deps"].(Node)["intake"] = "platform.taskloom"
+				deps := graph[envID].(Node)["deps"].(Node)
+				deps["intake"] = "platform.taskloom"
+				if len(namedIntakes) > 0 {
+					deps["namedIntakes"] = namedIntakes
+				}
 			}
 			node := graph[commandID].(Node)
 			node["use"] = scopedCommandsKind
@@ -298,7 +310,9 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		}
 	}
 	attachScheduling(cfg, layout, secrets, graph)
-	attachTaskloomMCP(cfg, secrets, graph)
+	if err := attachTaskloomMCP(cfg, secrets, graph); err != nil {
+		return nil, "", err
+	}
 	for id, node := range overrides {
 		kind, _ := node["use"].(string)
 		if strings.TrimSpace(id) == "" || strings.TrimSpace(kind) == "" {
@@ -314,6 +328,9 @@ func Build(ctx context.Context, cfg config.Config, layout Layout, res *credentia
 	return BuildWithOverrides(ctx, cfg, layout, res, nil)
 }
 
+// AgentKit reads Taskloom authorization from process-wide variables during construction.
+var taskloomBuildMu sync.Mutex
+
 // BuildWithOverrides resolves credentials and assembles a customized instance graph.
 func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, res *credentials.Resolver, overrides map[string]Node) (agentkit.Runner, *build.Result, error) {
 	// A missing credential is the most common first-run failure, so the message
@@ -325,11 +342,11 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 		for role, ref := range connection.References() {
 			value, err := res.Resolve(ctx, ref)
 			if err != nil {
-				return nil, nil, fmt.Errorf("resolve %s platform credential %s failed; run agentdock setup or doctor", connection.Kind, role)
+				return nil, nil, fmt.Errorf("resolve %s platform credential %s failed; run agentdock setup or doctor", connection.ConnectionKey(), role)
 			}
 			values[role] = value
 		}
-		resolvedPlatforms[connection.Kind] = Secrets{AppID: values["id"], AppSecret: values["secret"]}
+		resolvedPlatforms[connection.ConnectionKey()] = Secrets{AppID: values["id"], AppSecret: values["secret"]}
 	}
 	resolved := resolvedPlatforms[cfg.PrimaryKind]
 	resolved.Platforms = resolvedPlatforms
@@ -345,9 +362,24 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	// AgentKit's platform/taskloom reads its credential from the environment
 	// at construction only; expose it for the build and remove it before any
 	// agent subprocess can inherit it.
-	if secret := resolvedPlatforms[config.TaskloomKind].AppSecret; secret != "" {
-		os.Setenv(taskloomAuthorizationEnv, "Bearer "+secret)
-		defer os.Unsetenv(taskloomAuthorizationEnv)
+	if _, ok := cfg.Connection(config.TaskloomKind); ok {
+		taskloomBuildMu.Lock()
+		defer taskloomBuildMu.Unlock()
+	}
+	for _, p := range cfg.Connections() {
+		if p.Kind != config.TaskloomKind {
+			continue
+		}
+		key := authorizationEnv(p)
+		previous, existed := os.LookupEnv(key)
+		if err := os.Setenv(key, "Bearer "+resolvedPlatforms[p.ConnectionKey()].AppSecret); err != nil {
+			return nil, nil, err
+		}
+		if existed {
+			defer os.Setenv(key, previous)
+		} else {
+			defer os.Unsetenv(key)
+		}
 	}
 	runner, result, err := build.Build[agentkit.Runner](ctx, graph, rootID)
 	if err != nil {

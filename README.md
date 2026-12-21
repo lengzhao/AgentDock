@@ -110,6 +110,26 @@ For Claude login and a dedicated config directory, see [Claude login](docs/claud
 
 The executable uses PluginKit `app.Main` with the original Cobra command tree as its bootstrap. Existing commands and installation `config.yaml` remain compatible. `agentdock run --app-config main.yaml` optionally selects a real Runnable main graph; see [example](examples/main/README.md).
 
+### Multiple Taskloom connections
+
+Keep the existing unnamed Taskloom connection as the default. To add another
+server or Agent, run the following command and enter its credential when prompted.
+
+```sh
+agentdock setup --platform taskloom --taskloom-instance atlas \
+  --taskloom-url https://atlas.example.org/v1 --taskloom-owners alice
+```
+
+Restart the service after setup. The name in `settings.instance` must start with
+a lowercase letter and contain only lowercase letters, digits and hyphens.
+Repeat the command with the same name to update that connection. The same
+server, tenant and Agent combination can be registered only once.
+
+Chat uses the default Taskloom MCP server. Each task uses the connection that
+received it, with separate credentials, approvals and recovery state. In an
+owner DM, use `/taskloom policy @atlas` to inspect its policy or
+`/taskloom policy @atlas ask` to change it. Omit `@atlas` for the default.
+
 ### Switching the Taskloom Agent
 
 Run the Taskloom workbench connection command with the AgentDock target.
@@ -121,8 +141,7 @@ existing account checks. Renewing the same account requires no confirmation.
 Taskloom task conversations are keyed by server, tenant, Agent and task.
 Existing unscoped task histories remain on disk and are not resumed.
 The change feed starts with a fresh cursor and inbox on each restart.
-Chat sessions remain in place and their Taskloom MCP access uses the newly
-configured Agent. Issuing a new credential invalidates the previous credential
+Chat sessions remain in place and use the default Taskloom Agent. Issuing a new credential invalidates the previous credential
 for the selected Agent even if local setup is cancelled.
 
 The connection script requests `--restart-taskloom` on supported versions.

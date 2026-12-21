@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 )
 
@@ -35,7 +36,28 @@ func (p Platform) TaskloomPolicy() string {
 
 func ValidPolicy(mode string) bool { return mode == "self" || mode == "ask" || mode == "auto" }
 
+// ConnectionKey preserves the original unnamed Taskloom slot.
+func (p Platform) ConnectionKey() string {
+	if p.Kind == TaskloomKind && p.Settings["instance"] != "" {
+		return TaskloomKind + "-" + p.Settings["instance"]
+	}
+	return p.Kind
+}
+
+// TaskloomStateDir preserves existing recovery files for the default connection.
+func (p Platform) TaskloomStateDir(root string) string {
+	if p.ConnectionKey() == TaskloomKind {
+		return root
+	}
+	return filepath.Join(root, "platforms", p.ConnectionKey())
+}
+
+func ValidTaskloomInstance(name string) bool { return platformName.MatchString(name) }
+
 func validateTaskloom(p Platform) error {
+	if name := p.Settings["instance"]; name != "" && !ValidTaskloomInstance(name) {
+		return errors.New("invalid Taskloom instance name")
+	}
 	if !ValidPolicy(p.TaskloomPolicy()) {
 		return errors.New("taskloom settings.policy must be self, ask or auto")
 	}

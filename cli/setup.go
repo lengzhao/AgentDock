@@ -33,9 +33,12 @@ type setupFlags struct {
 	tenantBrand     string
 	taskloomURL     string
 	taskloomOwns    string
+	instance        string
 	switchFrom      string
 	restartTaskloom bool
 	verifiedAgent   string
+	verifiedTenant  string
+	expectedStarts  int
 }
 
 func newSetupCmd() *cobra.Command {
@@ -66,6 +69,7 @@ holds references.`,
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
 	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
+	f.StringVar(&flags.instance, "taskloom-instance", "", "additional Taskloom connection name")
 	f.StringVar(&flags.switchFrom, "switch-taskloom-from", "", "confirm replacement of this exact current Taskloom Agent ID")
 	f.BoolVar(&flags.restartTaskloom, "restart-taskloom", false, "reload a running local service after Taskloom setup and verify its Agent")
 	f.StringVar(&flags.taskloomOwns, "taskloom-owners", "", "taskloom: comma-separated Taskloom users who may wake the agent by ownership or delegation to their own agent (required)")
@@ -73,7 +77,7 @@ holds references.`,
 }
 
 func runSetup(cmd *cobra.Command, flags *setupFlags) error {
-	if (flags.switchFrom != "" || flags.restartTaskloom) && flags.platformKind != config.TaskloomKind {
+	if (flags.instance != "" || flags.switchFrom != "" || flags.restartTaskloom) && flags.platformKind != config.TaskloomKind {
 		return errors.New("Taskloom switches require --platform taskloom")
 	}
 	flags.input = cmd.InOrStdin()
@@ -131,7 +135,7 @@ func runSetup(cmd *cobra.Command, flags *setupFlags) error {
 	}
 	fmt.Fprintf(out, "Wrote %s (no secrets in the file; values are in the credential store).\n", paths.ConfigFile)
 	if flags.restartTaskloom {
-		return reloadTaskloom(ctx, out, paths, cfg, flags.verifiedAgent)
+		return reloadTaskloom(ctx, out, paths, flags.verifiedAgent, flags.verifiedTenant, flags.expectedStarts)
 	}
 	tryAutoBindApplicationOwner(ctx, out, cfg, credentials.NewResolver(store, os.LookupEnv))
 	state, err = setup.LoadState(paths)
@@ -235,7 +239,20 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 	if kind == "" {
 		kind = "lark"
 	}
-	candidate, exists := cfg.Connection(kind)
+	key := kind
+	if flags.instance != "" {
+		if !config.ValidTaskloomInstance(flags.instance) {
+			return errors.New("invalid --taskloom-instance name")
+		}
+		if _, ok := cfg.Connection(config.TaskloomKind); !ok {
+			return errors.New("configure the default Taskloom account first")
+		}
+		key += "-" + flags.instance
+	}
+	candidate, exists := cfg.Connection(key)
+	if exists && candidate.Kind != kind {
+		return errors.New("platform connection name already in use")
+	}
 	if !exists {
 		candidate = config.Platform{Kind: kind}
 	}
@@ -283,13 +300,35 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 	}
 	if kind == config.TaskloomKind {
 		flags.verifiedAgent = result.Credentials["id"]
+		flags.verifiedTenant = result.Settings["tenant"]
+		flags.expectedStarts = 1
+		for _, other := range cfg.Platforms {
+			if other.Kind != kind || other.ConnectionKey() == key || other.Settings["tenant"] != flags.verifiedTenant || (!flags.restartTaskloom && other.Settings["baseUrl"] != result.Settings["baseUrl"]) {
+				continue
+			}
+			id, err := credentials.NewResolver(store, os.LookupEnv).Resolve(ctx, other.References()["id"])
+			if err != nil {
+				return fmt.Errorf("cannot verify identity of %s", other.ConnectionKey())
+			}
+			if id != flags.verifiedAgent {
+				continue
+			}
+			// Startup logs identify only tenant and Agent, so count all matching servers.
+			flags.expectedStarts++
+			if other.Settings["baseUrl"] == result.Settings["baseUrl"] {
+				return fmt.Errorf("Taskloom account already configured as %s", other.ConnectionKey())
+			}
+		}
 	}
-	saved, err := platform.SaveLogin(ctx, store, cfg.InstallID, kind, result)
+	saved, err := platform.SaveLogin(ctx, store, cfg.InstallID, key, result)
 	if err != nil {
 		return err
 	}
 	candidate.Credentials = saved.References
 	candidate.Settings = saved.Settings
+	if flags.instance != "" {
+		candidate.Settings["instance"] = flags.instance
+	}
 	candidate.AppIDRef = ""
 	candidate.AppSecretRef = ""
 	candidate.AllowFrom = flags.allowFrom

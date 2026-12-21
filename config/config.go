@@ -360,17 +360,21 @@ func (c Config) Validate() error {
 	if len(c.Platforms) == 0 {
 		return errors.New("at least one platform is required")
 	}
-	if _, ok := c.Connection(c.PrimaryKind); !ok {
+	if primary, ok := c.Connection(c.PrimaryKind); !ok || primary.Kind == TaskloomKind {
 		return fmt.Errorf("primaryKind %q is not configured", c.PrimaryKind)
 	}
 	seenPlatforms := map[string]bool{}
+	_, hasDefault := c.Connection(TaskloomKind)
 	for _, connection := range c.Platforms {
-		if seenPlatforms[connection.Kind] {
-			return fmt.Errorf("platforms contains duplicate platform %q", connection.Kind)
+		if connection.Kind == TaskloomKind && !hasDefault {
+			return errors.New("named Taskloom platforms require a default Taskloom connection")
 		}
-		seenPlatforms[connection.Kind] = true
+		if seenPlatforms[connection.ConnectionKey()] {
+			return fmt.Errorf("platforms contains duplicate platform %q", connection.ConnectionKey())
+		}
+		seenPlatforms[connection.ConnectionKey()] = true
 		if err := validatePlatform(connection); err != nil {
-			return fmt.Errorf("platforms[%s]: %w", connection.Kind, err)
+			return fmt.Errorf("platforms[%s]: %w", connection.ConnectionKey(), err)
 		}
 	}
 	if len(c.Agents) == 0 {
@@ -572,7 +576,7 @@ func (c Config) Connection(kind string) (Platform, bool) {
 		kind = c.PrimaryKind
 	}
 	for _, p := range c.Platforms {
-		if p.Kind == kind {
+		if p.ConnectionKey() == kind {
 			return p, true
 		}
 	}
@@ -586,7 +590,7 @@ func (c *Config) UpsertPlatform(p Platform) {
 		p.Kind = DefaultPlatformKind
 	}
 	for i, existing := range c.Platforms {
-		if existing.Kind == p.Kind {
+		if existing.ConnectionKey() == p.ConnectionKey() {
 			c.Platforms[i] = p
 			return
 		}
@@ -613,7 +617,7 @@ func (c Config) PlatformNames() []string {
 	connections := c.Connections()
 	names := make([]string, 0, len(connections))
 	for _, connection := range connections {
-		names = append(names, connection.Kind)
+		names = append(names, connection.ConnectionKey())
 	}
 	return names
 }

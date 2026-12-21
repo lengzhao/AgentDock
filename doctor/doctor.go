@@ -114,7 +114,7 @@ func Run(ctx context.Context, opt Options) Report {
 		if opt.Config != nil && st.Available && !ephemeral {
 			for _, connection := range opt.Config.Connections() {
 				for role, value := range connection.References() {
-					ref := struct{ name, value string }{connection.Kind + "." + role, value}
+					ref := struct{ name, value string }{connection.ConnectionKey() + "." + role, value}
 					if _, err := credentials.NewResolver(opt.Store, os.LookupEnv).Resolve(ctx, ref.value); err != nil {
 						rep.Checks = append(rep.Checks, Check{Name: "credentials/" + ref.name, Level: LevelFail,
 							Detail: err.Error()})
@@ -195,6 +195,9 @@ func Run(ctx context.Context, opt Options) Report {
 	}
 	if opt.Config != nil {
 		for _, connection := range opt.Config.AdditionalPlatforms() {
+			if connection.Kind == config.TaskloomKind {
+				continue
+			}
 			paths := opt.Paths.ForPlatform(connection.Kind, opt.Config.PrimaryKind)
 			check := Check{Name: "end-to-end/" + connection.Kind, Level: LevelSkip, Detail: "not verified; run agentdock verify --platform " + connection.Kind}
 			if ts, ok := loadEndToEnd(paths); ok {
