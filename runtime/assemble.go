@@ -87,17 +87,24 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 				return nil, "", fmt.Errorf("agent %s environment %s has not been resolved", a.ID, key)
 			}
 		}
+		adapter := Node{
+			"id":                         a.ID,
+			"command":                    toAnySlice(a.Command),
+			"cwd":                        a.Cwd,
+			"releaseSubprocessAfterTurn": true,
+			"autoApprove":                a.AutoApprove,
+			"authMethod":                 a.AuthMethod,
+			"env":                        toAnyMap(env),
+		}
+		if a.AuthHint != "" {
+			adapter["authHint"] = a.AuthHint
+		}
+		if login := a.Login; login != nil {
+			adapter["login"] = Node{"command": toAnySlice(login.Command), "statusCommand": toAnySlice(login.StatusCommand), "input": login.Input, "timeout": login.Timeout}
+		}
 		agents = append(agents, Node{
-			"use": "agent/acp-remote",
-			"config": Node{
-				"id":                         a.ID,
-				"command":                    toAnySlice(a.Command),
-				"cwd":                        a.Cwd,
-				"releaseSubprocessAfterTurn": true,
-				"autoApprove":                a.AutoApprove,
-				"authMethod":                 a.AuthMethod,
-				"env":                        toAnyMap(env),
-			},
+			"use":    "agent/acp-remote",
+			"config": adapter,
 			"deps": Node{
 				"workspace":     "workspace.default",
 				"fs":            "filesystem.local.state",

@@ -7,6 +7,8 @@ import (
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/runtime"
+	"github.com/lengzhao/agentkit"
+	"github.com/lengzhao/pluginkit/build"
 )
 
 func testConfig() config.Config {
@@ -116,6 +118,7 @@ func TestGraphRejectsInvalidConfig(t *testing.T) {
 func TestBuildAssemblesRunner(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
+	cfg.Agents[1].Login = &config.AgentLogin{Command: []string{"codex", "login", "--device-auth"}}
 	store := credentials.NewMemoryStore()
 	ctx := context.Background()
 	if err := store.Set(ctx, "platform", "app-id", "cli_x"); err != nil {
@@ -132,6 +135,28 @@ func TestBuildAssemblesRunner(t *testing.T) {
 	}
 	if runner == nil {
 		t.Fatal("nil runner")
+	}
+	providers := []agentkit.CommandProvider{}
+	for _, instance := range build.CollectInstances[agentkit.CommandProvider](result) {
+		providers = append(providers, agentkit.CommandProviderInstance{CommandProvider: instance.Value, ID: instance.ID})
+	}
+	for _, collector := range build.CollectInstances[agentkit.CommandCollector](result) {
+		if err := collector.Value.SetCommands(providers); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commands, ok := build.GetByID[agentkit.Commands](result, "commands.default")
+	if !ok {
+		t.Fatal("missing commands.default")
+	}
+	found := false
+	for _, cmd := range commands.List(ctx) {
+		if cmd.Name() == "acp-codex-login" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing ACP login command")
 	}
 	if len(result.Instances) < 10 {
 		t.Fatalf("instances = %d, want the full graph", len(result.Instances))
@@ -164,5 +189,31 @@ func TestWeixinGraphAndRunnerAssembly(t *testing.T) {
 	runner, _, err := runtime.Build(context.Background(), cfg, layout, res)
 	if err != nil || runner == nil {
 		t.Fatalf("weixin assembly: %v", err)
+	}
+}
+
+func TestACPLoginConfig(t *testing.T) {
+	cfg := testConfig()
+	a := &cfg.Agents[1]
+	a.AuthHint = "Use device login"
+	a.Login = &config.AgentLogin{Command: []string{"codex", "login", "--device-auth"}, StatusCommand: []string{"codex", "login", "status"}, Timeout: "5m"}
+	graph, _, err := runtime.Graph(cfg, runtime.Layout{}, runtime.Secrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := graph["loop.default"].(runtime.Node)["deps"].(runtime.Node)["agents"].([]any)
+	if _, ok := agents[0].(runtime.Node)["config"].(runtime.Node)["login"]; ok {
+		t.Fatal("login enabled by default")
+	}
+	adapter := agents[1].(runtime.Node)["config"].(runtime.Node)
+	login := adapter["login"].(runtime.Node)
+	if adapter["authHint"] != a.AuthHint || login["timeout"] != "5m" || login["command"].([]any)[2] != "--device-auth" || login["statusCommand"].([]any)[2] != "status" {
+		t.Fatal(adapter)
+	}
+	for _, invalid := range []config.AgentLogin{{}, {Command: a.Command, Input: "file"}, {Command: a.Command, Timeout: "0s"}, {Command: a.Command, StatusCommand: []string{" "}}} {
+		a.Login = &invalid
+		if cfg.Validate() == nil {
+			t.Errorf("accepted invalid login %+v", invalid)
+		}
 	}
 }

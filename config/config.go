@@ -98,6 +98,14 @@ type Platform struct {
 	GroupReplyAll bool `yaml:"groupReplyAll"`
 }
 
+// AgentLogin enables the optional ACP login command for one adapter.
+type AgentLogin struct {
+	Command       []string `yaml:"command"`
+	StatusCommand []string `yaml:"statusCommand,omitempty"`
+	Input         string   `yaml:"input,omitempty"`
+	Timeout       string   `yaml:"timeout,omitempty"`
+}
+
 // Agent is one ACP adapter entry.
 type Agent struct {
 	// ID is the agent id referenced by loop.defaultAgent and /agent use.
@@ -107,7 +115,9 @@ type Agent struct {
 	// Cwd is relative to the instance work dir.
 	Cwd string `yaml:"cwd"`
 	// AuthMethod is passed to ACP authenticate when non-empty.
-	AuthMethod string `yaml:"authMethod"`
+	AuthMethod string      `yaml:"authMethod"`
+	AuthHint   string      `yaml:"authHint,omitempty"`
+	Login      *AgentLogin `yaml:"login,omitempty"`
 	// AutoApprove grants tool permission requests without asking. Off by default;
 	// turning it on removes the approval loop described in ACL-02.
 	AutoApprove bool `yaml:"autoApprove"`
@@ -391,6 +401,22 @@ func (c Config) Validate() error {
 		seen[a.ID] = true
 		if len(a.Command) == 0 {
 			return fmt.Errorf("agents[%s].command is required", a.ID)
+		}
+		if login := a.Login; login != nil {
+			if len(login.Command) == 0 || strings.TrimSpace(login.Command[0]) == "" {
+				return fmt.Errorf("agents[%s].login.command is required", a.ID)
+			}
+			if len(login.StatusCommand) > 0 && strings.TrimSpace(login.StatusCommand[0]) == "" {
+				return fmt.Errorf("agents[%s].login.statusCommand requires an executable", a.ID)
+			}
+			if login.Input != "" && login.Input != "stdin" {
+				return fmt.Errorf("agents[%s].login.input must be empty or stdin", a.ID)
+			}
+			if login.Timeout != "" {
+				if d, err := time.ParseDuration(login.Timeout); err != nil || d <= 0 {
+					return fmt.Errorf("agents[%s].login.timeout must be a positive duration", a.ID)
+				}
+			}
 		}
 		for k := range a.Env {
 			if !credentials.ValidEnvName(k) {

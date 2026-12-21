@@ -141,3 +141,17 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 每个任务独立会话。`runtime.maxConcurrentTurns` 为 0 时不设全局并发上限，已有正数配置仍生效。Taskloom 提供等待条件编辑和解除入口。
 
 Taskloom 服务端唤醒模式使用 settings.policy=server，可省略 owners。仅用于由 Taskloom 校验任务来源和下一处理人的服务。此模式跳过本地接单与审批，保留账号会话和凭证隔离。旧 self、ask、auto 连接仍走本地策略。
+
+## 可选的 ACP 登录
+
+仅建议在限本人访问的私聊环境使用。将以下字段添加到 `agents` 中现有的 Codex 条目，与 `id` 同级。默认关闭，服务的 PATH 需要能找到 codex。请勿在命令参数或提示中填写凭据。
+
+```yaml
+authHint: "/acp-codex-login"
+login:
+  command: [codex, login, --device-auth]
+  statusCommand: [codex, login, status]
+  timeout: 10m
+```
+
+重启服务后，发送 `/acp-codex-login` 启动登录，发送 `/acp-codex-login status` 查询状态。

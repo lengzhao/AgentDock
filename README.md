@@ -148,3 +148,17 @@ The connection script requests `--restart-taskloom` on supported versions.
 It restarts a running service under the default home and checks its new PID
 and Taskloom startup log. For a custom home, restart that instance manually.
 A verification failure does not undo the saved configuration.
+
+## Optional ACP login
+
+For a private, owner-only setup, add these fields to the existing Codex entry in `agents`. Login is disabled by default. The CLI must be on the service PATH. Never put credentials in command arguments or hints.
+
+```yaml
+authHint: "/acp-codex-login"
+login:
+  command: [codex, login, --device-auth]
+  statusCommand: [codex, login, status]
+  timeout: 10m
+```
+
+Restart the service, then send `/acp-codex-login` to sign in or `/acp-codex-login status` to check progress.
