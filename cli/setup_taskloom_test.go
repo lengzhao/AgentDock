@@ -72,4 +72,21 @@ func TestSetupTaskloomAddsConnectionAndKeepsPrimary(t *testing.T) {
 	if strings.Contains(out.String(), "Owner bound") {
 		t.Fatal("taskloom must not bind a chat owner")
 	}
+
+	cmd = newSetupCmd()
+	cmd.SetIn(strings.NewReader("tl-secret\n"))
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--platform", "taskloom", "--taskloom-instance", "atlas", "--app-secret-stdin", "--taskloom-url", srv.URL + "/atlas/v1", "--taskloom-owners", "alice"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = config.Load(rootEnv.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, ok := cfg.Connection("taskloom-atlas")
+	original, _ := cfg.Connection("taskloom")
+	if !ok || named.Settings["owners"] != "alice" || original.Settings["owners"] != "admin" || original.Credentials["id"] != tl.Credentials["id"] || !strings.Contains(named.Credentials["id"], ".taskloom-atlas.") {
+		t.Fatal("named setup did not preserve independent credentials")
+	}
 }

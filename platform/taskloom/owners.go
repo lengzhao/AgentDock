@@ -26,6 +26,7 @@ func init() { pluginkit.Register(OwnersKind, NewOwnerFilter) }
 
 // OwnersConfig is built in memory by runtime assembly; Secret never sits on disk.
 type OwnersConfig struct {
+	Instance string   `json:"instance"`
 	StateDir string   `json:"stateDir"`
 	Policy   string   `json:"policy"`
 	Account  string   `json:"account"`
@@ -42,6 +43,7 @@ type OwnersDeps struct {
 // OwnerFilter checks the current owner and delegation on every wake
 // with the Agent's own credential, so it sees only what the Agent sees.
 type OwnerFilter struct {
+	instance      string
 	sessionPrefix string
 	inner         agentkit.Platform
 	base          string
@@ -51,6 +53,12 @@ type OwnerFilter struct {
 	stateDir      string
 	account       string
 	policy        atomic.Value
+}
+
+// SessionPrefix is shared by inbound routing and credential selection.
+func SessionPrefix(base, tenant, account string) string {
+	scope := sha256.Sum256([]byte(strings.TrimRight(base, "/") + "\x00" + tenant + "\x00" + account))
+	return fmt.Sprintf("%x-", scope[:16])
 }
 
 func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error) {
@@ -69,9 +77,6 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	if cfg.BaseURL == "" || cfg.Secret == "" {
 		return nil, errors.New("taskloom owner filter requires baseUrl and credential")
 	}
-	// Scope task conversations to the server, tenant and Agent. Never use
-	// the rotating secret as part of the key.
-	scope := sha256.Sum256([]byte(strings.TrimRight(cfg.BaseURL, "/") + "\x00" + cfg.Tenant + "\x00" + cfg.Account))
 	if cfg.Policy == "" {
 		cfg.Policy = "ask"
 	}
@@ -79,7 +84,8 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 		return nil, errors.New("invalid intake policy")
 	}
 	f := &OwnerFilter{
-		sessionPrefix: fmt.Sprintf("%x-", scope[:16]),
+		instance:      cfg.Instance,
+		sessionPrefix: SessionPrefix(cfg.BaseURL, cfg.Tenant, cfg.Account),
 		inner:         deps.Inner,
 		base:          strings.TrimRight(cfg.BaseURL, "/"),
 		auth:          "Bearer " + cfg.Secret,
@@ -91,6 +97,8 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	f.SetPolicy(cfg.Policy)
 	return f, nil
 }
+
+func (f *OwnerFilter) IntakeName() string { return f.instance }
 
 func (f *OwnerFilter) PlatformID() string {
 	if id, ok := f.inner.(agentkit.PlatformIdentifier); ok {

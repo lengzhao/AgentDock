@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	capacp "github.com/lengzhao/agentkit/cap/acp"
+	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit"
 )
 
@@ -16,9 +17,15 @@ const SessionMCPKind = "agentdock/taskloom-session-mcp"
 
 func init() { pluginkit.Register(SessionMCPKind, NewSessionMCP) }
 
+type Endpoint struct {
+	Instance string `json:"instance"`
+	URL      string `json:"url"`
+	Secret   string `json:"secret"`
+}
 type SessionMCPConfig struct {
-	URL    string `json:"url"`
-	Secret string `json:"secret"`
+	Routes map[string]Endpoint `json:"routes"`
+	URL    string              `json:"url"`
+	Secret string              `json:"secret"`
 }
 
 type SessionMCPDeps struct {
@@ -30,6 +37,7 @@ type SessionMCPDeps struct {
 type SessionMCP struct {
 	inner  capacp.SessionMCPProvider
 	server capacp.SessionMCPServer
+	routes map[string]Endpoint
 }
 
 func NewSessionMCP(cfg SessionMCPConfig, deps SessionMCPDeps) (capacp.SessionMCPProvider, error) {
@@ -39,10 +47,21 @@ func NewSessionMCP(cfg SessionMCPConfig, deps SessionMCPDeps) (capacp.SessionMCP
 	if cfg.Secret == "" {
 		return nil, errors.New("taskloom session MCP requires the Agent credential")
 	}
-	return &SessionMCP{inner: deps.Inner, server: capacp.SessionMCPServer{HTTP: &capacp.HTTPMCPServer{
+	s := &SessionMCP{inner: deps.Inner, routes: cfg.Routes}
+	s.server = serverFor(Endpoint{URL: cfg.URL, Secret: cfg.Secret})
+	for prefix, endpoint := range cfg.Routes {
+		if endpoint.Instance == "" || endpoint.Secret == "" || prefix == "" || !(strings.HasPrefix(endpoint.URL, "http://") || strings.HasPrefix(endpoint.URL, "https://")) {
+			return nil, errors.New("invalid Taskloom session route")
+		}
+	}
+	return s, nil
+}
+
+func serverFor(cfg Endpoint) capacp.SessionMCPServer {
+	return capacp.SessionMCPServer{HTTP: &capacp.HTTPMCPServer{
 		Name: "taskloom", URL: cfg.URL, Type: "http",
 		Headers: map[string]string{"Authorization": "Bearer " + cfg.Secret},
-	}}}, nil
+	}}
 }
 
 func (s *SessionMCP) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCPServer, error) {
@@ -59,7 +78,21 @@ func (s *SessionMCP) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCP
 		}
 		out = append(out, servers...)
 	}
-	return append(out, s.server), nil
+	server := s.server
+	route := rctx.EnvelopeFromContext(ctx).Route
+	if len(s.routes) > 0 && route.Platform == "taskloom" {
+		target, ok := rctx.DecodeSessionRoute(route)
+		if !ok {
+			return nil, errors.New("missing Taskloom session route")
+		}
+		prefix, _, _ := strings.Cut(target.ChannelID, "-")
+		endpoint, ok := s.routes[prefix+"-"]
+		if !ok || endpoint.Instance != route.Instance {
+			return nil, errors.New("unknown Taskloom account scope")
+		}
+		server = serverFor(endpoint)
+	}
+	return append(out, server), nil
 }
 
 func (s *SessionMCP) BeginMCPTurn(ctx context.Context) (context.Context, func() error, error) {

@@ -18,6 +18,7 @@ type testIntake struct{ mode string }
 
 func (i *testIntake) Policy() string        { return i.mode }
 func (i *testIntake) SetPolicy(mode string) { i.mode = mode }
+func (i *testIntake) IntakeName() string    { return "atlas" }
 func TestPolicySlash(t *testing.T) {
 	p, _, ctx := fixture(t)
 	cfg, err := config.Load(p.cfg.Path)
@@ -25,6 +26,7 @@ func TestPolicySlash(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Credentials: map[string]string{"id": "env:TL_ID", "secret": "env:TL_SECRET"}, Settings: map[string]string{"owners": "alice,admin", "baseUrl": "https://example.org/v1"}})
+	cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Credentials: map[string]string{"id": "env:OTHER_ID", "secret": "env:OTHER_SECRET"}, Settings: map[string]string{"instance": "atlas", "owners": "admin", "baseUrl": "https://example.org/v1"}})
 	if err = config.Save(p.cfg.Path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,21 @@ func TestPolicySlash(t *testing.T) {
 			t.Fatal(tl)
 		}
 	}
+	other := &testIntake{"ask"}
+	p.deps.NamedIntakes = []NamedIntake{other}
 	c := p.Commands()[1]
+	if _, err := c.CommandExec(ctx, "policy @atlas self"); err != nil || other.mode != "self" || i.mode != "ask" {
+		t.Fatal("named policy isolation", err)
+	}
+	saved, err := config.Load(p.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, _ := saved.Connection("taskloom-atlas")
+	original, _ := saved.Connection("taskloom")
+	if named.TaskloomPolicy() != "self" || original.TaskloomPolicy() != "ask" {
+		t.Fatal("wrong policy persisted")
+	}
 	if c.Name() != "taskloom" || c.Alias() != "" {
 		t.Fatal("unexpected command registration", c.Name(), c.Alias())
 	}

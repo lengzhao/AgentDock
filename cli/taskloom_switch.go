@@ -26,7 +26,7 @@ func confirmTaskloom(out io.Writer, flags *setupFlags, old string, before map[st
 		}
 		return nil
 	}
-	fmt.Fprintf(out, "Taskloom account change: %q (%q, %q) → %q (%q, %q). Chat sessions will use the new Taskloom credentials.\n", old, before["tenant"], before["baseUrl"], next, after["tenant"], after["baseUrl"])
+	fmt.Fprintf(out, "Taskloom account change: %q (%q, %q) → %q (%q, %q). Only this connection will be updated.\n", old, before["tenant"], before["baseUrl"], next, after["tenant"], after["baseUrl"])
 	if flags.switchFrom == old && old != "" {
 		return nil
 	}
@@ -44,7 +44,7 @@ func confirmTaskloom(out io.Writer, flags *setupFlags, old string, before map[st
 	return fmt.Errorf("Taskloom switch not confirmed, existing connection unchanged (use --switch-taskloom-from %q to confirm)", old)
 }
 
-func reloadTaskloom(ctx context.Context, out io.Writer, paths config.Paths, cfg config.Config, agent string) error {
+func reloadTaskloom(ctx context.Context, out io.Writer, paths config.Paths, agent, tenant string, expectedStarts int) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -67,13 +67,13 @@ func reloadTaskloom(ctx context.Context, out io.Writer, paths config.Paths, cfg 
 		fmt.Fprintln(out, "Taskloom saved. No running service was restarted.")
 		return nil
 	}
-	conn, _ := cfg.Connection(config.TaskloomKind)
-	return restartAndVerify(ctx, out, mgr, filepath.Join(paths.LogDir, "service.err.log"), st.PID, agent, conn.Settings["tenant"])
+
+	return restartAndVerify(ctx, out, mgr, filepath.Join(paths.LogDir, "service.err.log"), st.PID, agent, tenant, expectedStarts)
 }
 
 // AgentKit logs this marker only after /me, the initial cursor and inbox
 // have succeeded. Ignore all log records from the previous run.
-func restartAndVerify(ctx context.Context, out io.Writer, mgr service.ServiceManager, path string, oldPID int, agent, tenant string) error {
+func restartAndVerify(ctx context.Context, out io.Writer, mgr service.ServiceManager, path string, oldPID int, agent, tenant string, expectedStarts int) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("Taskloom configuration saved, cannot monitor service: %w", err)
@@ -109,6 +109,10 @@ func restartAndVerify(ctx context.Context, out io.Writer, mgr service.ServiceMan
 				match := strings.HasSuffix(strings.TrimSpace(pending), marker)
 				pending = ""
 				if match {
+					expectedStarts--
+					if expectedStarts > 0 {
+						continue
+					}
 					st, err := mgr.Status(ctx)
 					if err != nil {
 						return err

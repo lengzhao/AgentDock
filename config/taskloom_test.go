@@ -72,3 +72,28 @@ func TestTaskloomOwnersParsing(t *testing.T) {
 		t.Fatalf("owners = %v", got)
 	}
 }
+
+func TestNamedTaskloomValidation(t *testing.T) {
+	cfg := validConfig()
+	named := taskloomConnection()
+	named.Settings["instance"] = "atlas"
+	cfg.UpsertPlatform(named)
+	if cfg.Validate() == nil {
+		t.Fatal("named connection without default")
+	}
+	cfg.UpsertPlatform(taskloomConnection())
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"../escape", "x/y", "a b", "ABC"} {
+		named.Settings["instance"] = name
+		if cfg.Validate() == nil {
+			t.Fatal("accepted", name)
+		}
+	}
+	named.Settings["instance"] = "atlas"
+	cfg.PrimaryKind = named.ConnectionKey()
+	if cfg.Validate() == nil {
+		t.Fatal("named connection selected as primary")
+	}
+}

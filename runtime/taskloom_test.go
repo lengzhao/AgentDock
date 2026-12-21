@@ -2,14 +2,22 @@ package runtime_test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/envslash"
+	"github.com/lengzhao/AgentDock/platform/taskloom"
 	"github.com/lengzhao/AgentDock/runtime"
+	"github.com/lengzhao/agentkit"
+	"github.com/lengzhao/agentkit/runtime/platform/multiplex"
+	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit/build"
 )
 
@@ -82,5 +90,165 @@ func TestBuildWithTaskloomLeavesNoCredentialInEnvironment(t *testing.T) {
 	}
 	if _, set := os.LookupEnv("AGENTDOCK_TASKLOOM_AUTHORIZATION"); set {
 		t.Fatal("credential left in process environment")
+	}
+}
+
+func TestNamedTaskloomConnections(t *testing.T) {
+	cfg := withTaskloom()
+	extra := withTaskloom().Platforms[1]
+	extra.Settings["instance"] = "atlas"
+	extra.Credentials = map[string]string{"id": "env:ATLAS_ID", "secret": "env:ATLAS_SECRET"}
+	cfg.UpsertPlatform(extra)
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Platforms) != 3 {
+		t.Fatal("replaced default")
+	}
+	layout := runtime.Layout{Home: t.TempDir(), InstanceDir: t.TempDir(), StateDir: t.TempDir()}
+	store := credentials.NewMemoryStore()
+	for _, role := range []string{"app-id", "app-secret"} {
+		if err := store.Set(t.Context(), "platform", role, "v"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := credentials.NewResolver(store, func(key string) (string, bool) { return key, true })
+	_, result, err := runtime.Build(t.Context(), cfg, layout, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := build.GetByID[*taskloom.SessionMCP](result, "session.taskloom-mcp")
+	if !ok {
+		t.Fatal("missing MCP")
+	}
+	for _, name := range []string{"ATLAS", "TL", "UNKNOWN"} {
+		instance := "taskloom"
+		if name == "ATLAS" {
+			instance = "taskloom-atlas"
+		}
+		prefix := taskloom.SessionPrefix(extra.Settings["baseUrl"], "", name+"_ID")
+		ctx := rctx.WithRoute(t.Context(), rctx.BuildSessionRoute(agentkit.SessionRouteInput{Platform: "taskloom", Instance: instance, ChannelID: prefix + "task123"}))
+		ctx = rctx.WithConversation(ctx, prefix+"task123")
+		defer m.ReleaseMCPSession(ctx)
+		servers, err := m.SessionMCPServers(ctx)
+		if name == "UNKNOWN" {
+			if err == nil {
+				t.Fatal("unknown scope used default")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if servers[len(servers)-1].HTTP.Headers["Authorization"] != "Bearer "+name+"_SECRET" {
+			t.Fatal("wrong task credential")
+		}
+	}
+	wrong := rctx.WithRoute(t.Context(), rctx.BuildSessionRoute(agentkit.SessionRouteInput{Platform: "taskloom", Instance: "taskloom", ChannelID: taskloom.SessionPrefix(extra.Settings["baseUrl"], "", "ATLAS_ID") + "task123"}))
+	wrong = rctx.WithConversation(wrong, "wrong")
+	defer m.ReleaseMCPSession(wrong)
+	if _, err := m.SessionMCPServers(wrong); err == nil {
+		t.Fatal("mismatched instance accepted")
+	}
+	chat := rctx.WithConversation(t.Context(), "chat")
+	defer m.ReleaseMCPSession(chat)
+	servers, err := m.SessionMCPServers(chat)
+	if err != nil || servers[len(servers)-1].HTTP.Headers["Authorization"] != "Bearer TL_SECRET" {
+		t.Fatal("chat lost default", err)
+	}
+	if _, ok := os.LookupEnv("AGENTDOCK_TASKLOOM_AUTHORIZATION_atlas"); ok {
+		t.Fatal("leaked credential")
+	}
+	cfg.Platforms = append(cfg.Platforms, extra)
+	if cfg.Validate() == nil {
+		t.Fatal("duplicate instance accepted")
+	}
+}
+
+// Two servers can have identical tenant, Agent and task IDs.
+func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
+	cfg := testConfig()
+	endpoints := map[string]string{}
+	for _, name := range []string{"", "atlas"} {
+		conn := withTaskloom().Platforms[1]
+		conn.Settings["instance"] = name
+		conn.Settings["tenant"] = "default"
+		key := conn.ConnectionKey()
+		token := "TOKEN" + name
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				t.Errorf("wrong credential for %s", key)
+				w.WriteHeader(401)
+				return
+			}
+			switch r.URL.Path {
+			case "/v1/me":
+				fmt.Fprint(w, `{"Tenant":"default","Subject":"bot","Kind":"agent"}`)
+			case "/v1/changes":
+				fmt.Fprint(w, `{"Cursor":"0","Changes":[]}`)
+			case "/v1/tasks":
+				fmt.Fprint(w, `[{"Task":{"ID":"A","Title":"same","Owner":"admin"},"NextActor":"assignee","ForMe":true}]`)
+			case "/v1/tasks/A":
+				fmt.Fprint(w, `{"Task":{"ID":"A","Title":"same"},"Commits":[{"Sequence":1,"Kind":"create","Author":"admin"}]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		endpoints[key] = srv.URL + "/v1"
+		conn.Settings["baseUrl"] = endpoints[key]
+		conn.Credentials = map[string]string{"id": "env:BOT", "secret": "env:" + token}
+		cfg.UpsertPlatform(conn)
+	}
+	cfg.Platforms[0].AppIDRef = "env:APP_ID"
+	cfg.Platforms[0].AppSecretRef = "env:APP_SECRET"
+	res := credentials.NewResolver(credentials.NewMemoryStore(), func(key string) (string, bool) {
+		if key == "BOT" {
+			return "bot", true
+		}
+		return key, true
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: t.TempDir(), InstanceDir: t.TempDir(), StateDir: t.TempDir()}, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := build.GetByID[*taskloom.SessionMCP](result, "session.taskloom-mcp")
+	if !ok {
+		t.Fatal("no MCP")
+	}
+	mux, ok := build.GetByID[*multiplex.Platform](result, "platform.multiplex")
+	if !ok {
+		t.Fatal("missing multiplex")
+	}
+	if err := mux.SetContributions(build.CollectInstances[agentkit.Platform](result)); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for key, base := range endpoints {
+		feed, ok := build.GetByID[*taskloom.OwnerFilter](result, "platform."+key)
+		if !ok {
+			t.Fatal(key)
+		}
+		event, err := feed.Receive(ctx)
+		if err != nil {
+			t.Fatal(key, err)
+		}
+		env := rctx.ResolveEnvelope(event, rctx.RoutePolicy{})
+		if env.Route.Instance != key || env.Conversation == "" || seen[env.Conversation] {
+			t.Fatal("incorrect session", key, env.Conversation, env.Route.Instance)
+		}
+		seen[env.Conversation] = true
+		turn := rctx.WithConversation(rctx.WithRoute(ctx, env.Route), env.Conversation)
+		defer m.ReleaseMCPSession(turn)
+		servers, err := m.SessionMCPServers(turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		httpServer := servers[len(servers)-1].HTTP
+		if httpServer.URL != base+"/mcp" || httpServer.Headers["Authorization"] != "Bearer TOKEN"+feed.IntakeName() {
+			t.Fatal("incorrect Taskloom endpoint", key)
+		}
 	}
 }

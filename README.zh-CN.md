@@ -107,6 +107,19 @@ Go iLink 平台插件及统一登录插件已实现，支持私聊文本；真�
 
 Claude 登录与专用配置目录见 [Claude 登录与配置目录](docs/claude.md)。
 
+## 连接多个 Taskloom
+
+先配置一个不带实例名的默认 Taskloom，再用以下命令添加其他服务器或 Agent。按提示输入对应凭据，配置完成后重启服务。
+
+```sh
+agentdock setup --platform taskloom --taskloom-instance atlas \
+  --taskloom-url https://atlas.example.org/v1 --taskloom-owners alice
+```
+
+实例名保存在 `settings.instance`，以小写字母开头，只允许小写字母、数字和连字符。使用相同实例名重新配置时只更新该连接。服务器、租户和 Agent 都相同的账号不能重复添加。
+
+聊天会话使用默认 Taskloom 的 MCP。任务会话使用接收该任务的连接，各连接分别保存凭据、审批记录和恢复状态。在主人私聊中，发送 `/taskloom policy @atlas` 查看指定实例的策略，发送 `/taskloom policy @atlas ask` 修改策略。省略实例名时操作默认连接。
+
 ## Taskloom 接单策略
 
 配置 Taskloom 后，在已绑定主人的私聊中发 `/taskloom policy` 查看当前设置。修改会写入 Taskloom 连接的 `settings.policy`，从下一次唤醒起生效。不会中止已运行的任务，也不会自动撤回已发出的提问。

@@ -57,13 +57,13 @@ func TestRestartChecksFreshAgent(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
-	if err := restartAndVerify(ctx, io.Discard, restartFake{nil, path, strings.ReplaceAll(line, "bot2", "bot")}, path, 1, "bot2", "default"); err == nil {
+	if err := restartAndVerify(ctx, io.Discard, restartFake{nil, path, line}, path, 1, "bot2", "default", 2); err == nil {
 		t.Fatal("stale marker accepted")
 	}
 	var out bytes.Buffer
 	ctx2, stop := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stop()
-	if err := restartAndVerify(ctx2, &out, restartFake{nil, path, line}, path, 1, "bot2", "default"); err != nil || !strings.Contains(out.String(), "bot2") {
+	if err := restartAndVerify(ctx2, &out, restartFake{nil, path, line + line}, path, 1, "bot2", "default", 2); err != nil || !strings.Contains(out.String(), "bot2") {
 		t.Fatal(out.String(), err)
 	}
 }

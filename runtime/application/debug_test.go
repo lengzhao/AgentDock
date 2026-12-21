@@ -41,7 +41,24 @@ func TestInspectorRecovery(t *testing.T) {
 	if click("stale", true) != 409 || click(row.Revision, false) != 400 || click(row.Revision, true) != 202 || click(row.Revision, true) != 202 {
 		t.Fatal("unexpected operator control status")
 	}
-	if _, err := os.Stat(filepath.Join(ui.dir, row.Scope+"."+row.Revision+".retry")); err != nil {
+	named := t.TempDir()
+	ui.namedDirs = map[string]string{"taskloom-atlas": named}
+	data, err := os.ReadFile(filepath.Join(ui.dir, row.Scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(named, row.Scope), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := row.Scope
+	row.Scope = "taskloom-atlas/" + original
+	if click(row.Revision, true) != 202 {
+		t.Fatal("named retry failed")
+	}
+	if _, err = os.Stat(filepath.Join(named, original+"."+row.Revision+".retry")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ui.dir, original+"."+row.Revision+".retry")); err != nil {
 		t.Fatal(err)
 	}
 }
