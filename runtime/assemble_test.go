@@ -196,6 +196,8 @@ func TestACPLoginConfig(t *testing.T) {
 	cfg := testConfig()
 	a := &cfg.Agents[1]
 	a.AuthHint = "Use device login"
+	a.PromptIdleTimeout = "12m"
+	a.CancelGrace = "20s"
 	a.Login = &config.AgentLogin{Command: []string{"codex", "login", "--device-auth"}, StatusCommand: []string{"codex", "login", "status"}, Timeout: "5m"}
 	graph, _, err := runtime.Graph(cfg, runtime.Layout{}, runtime.Secrets{})
 	if err != nil {
@@ -207,6 +209,9 @@ func TestACPLoginConfig(t *testing.T) {
 	}
 	adapter := agents[1].(runtime.Node)["config"].(runtime.Node)
 	login := adapter["login"].(runtime.Node)
+	if adapter["promptIdleTimeout"] != "12m" || adapter["cancelGrace"] != "20s" {
+		t.Fatal("missing ACP watchdog config")
+	}
 	if adapter["authHint"] != a.AuthHint || login["timeout"] != "5m" || login["command"].([]any)[2] != "--device-auth" || login["statusCommand"].([]any)[2] != "status" {
 		t.Fatal(adapter)
 	}

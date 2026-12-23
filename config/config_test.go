@@ -55,6 +55,8 @@ func TestValidateRejects(t *testing.T) {
 		mutate func(*Config)
 		want   string
 	}{
+		{"bad idle timeout", func(c *Config) { c.Agents[0].PromptIdleTimeout = "-1m" }, "promptIdleTimeout"},
+		{"bad cancel grace", func(c *Config) { c.Agents[0].CancelGrace = "0" }, "cancelGrace"},
 		{"bad version", func(c *Config) { c.Version = 9 }, "unsupported config version"},
 		{"bad platform", func(c *Config) { c.Platforms[0].Kind = "slack"; c.PrimaryKind = "slack" }, "platform.kind"},
 		{"literal secret", func(c *Config) { c.Platforms[0].AppSecretRef = "abc123" }, "not a reference"},

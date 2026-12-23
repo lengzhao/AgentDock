@@ -114,6 +114,12 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		if a.Effort != "" {
 			adapter["effort"] = a.Effort
 		}
+		if a.PromptIdleTimeout != "" {
+			adapter["promptIdleTimeout"] = a.PromptIdleTimeout
+		}
+		if a.CancelGrace != "" {
+			adapter["cancelGrace"] = a.CancelGrace
+		}
 		if a.AuthHint != "" {
 			adapter["authHint"] = a.AuthHint
 		}

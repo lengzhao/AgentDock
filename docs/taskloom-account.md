@@ -6,7 +6,7 @@
 
 ## 迁移和更新
 
-先升级支持 Agent 会话的 Taskloom 服务。AgentDock 已锁定 AgentKit v0.4.61，模型和推理强度配置无需本地 go.work。若用 env: 引用个人 Key，AgentDock 会从 ACP 和登录子进程的环境中移除该变量。不要再将同一凭证映射到其他变量。
+先升级支持 Agent 会话的 Taskloom 服务。AgentDock 已锁定 AgentKit v0.4.62，模型和推理强度配置无需本地 go.work。若用 env: 引用个人 Key，AgentDock 会从 ACP 和登录子进程的环境中移除该变量。不要再将同一凭证映射到其他变量。
 
 - 备份 config.yaml，在旧任务安全停下后运行 `agentdock setup --taskloom-migrate`。按地址、租户及稳定 ID 核对原连接，保留实例名和接单策略。未指定绑定时迁移同一服务的全部独立连接。只有显式迁移才会移除配置中的独立凭证引用，不吊销服务器凭证，不删除钥匙串条目。
 - 只迁移一个并指定执行器可用 `agentdock setup --taskloom-migrate --taskloom-bind atlas:agent-001=codex-high`。已有动态连接可用 `--taskloom-bind` 单独更新。无名连接在参数中用 default。重名或身份不匹配时拒绝替换。

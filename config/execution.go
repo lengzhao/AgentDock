@@ -30,7 +30,7 @@ func (c Config) Effective() (Config, error) {
 		if !ok || base.Extends != "" || base.ID == a.ID {
 			return c, fmt.Errorf("agents[%s].extends requires a concrete base", a.ID)
 		}
-		if len(a.Command) > 0 || a.Login != nil || a.AuthMethod != "" || a.AuthHint != "" || a.AutoApprove || a.Cwd != "" {
+		if len(a.Command) > 0 || a.Login != nil || a.AuthMethod != "" || a.AuthHint != "" || a.AutoApprove || a.Cwd != "" || a.PromptIdleTimeout != "" || a.CancelGrace != "" {
 			return c, fmt.Errorf("agents[%s]: extends accepts model, effort and env overrides only", a.ID)
 		}
 		base.ID = a.ID

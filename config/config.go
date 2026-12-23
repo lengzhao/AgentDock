@@ -111,9 +111,11 @@ type AgentLogin struct {
 
 // Agent is one ACP adapter entry.
 type Agent struct {
-	Extends string `yaml:"extends,omitempty"`
-	Model   string `yaml:"model,omitempty"`
-	Effort  string `yaml:"effort,omitempty"`
+	Extends           string `yaml:"extends,omitempty"`
+	Model             string `yaml:"model,omitempty"`
+	Effort            string `yaml:"effort,omitempty"`
+	PromptIdleTimeout string `yaml:"promptIdleTimeout,omitempty"`
+	CancelGrace       string `yaml:"cancelGrace,omitempty"`
 	// ID is the agent id referenced by loop.defaultAgent and /agent use.
 	ID string `yaml:"id"`
 	// Command is the adapter argv, e.g. ["npx","-y","@agentclientprotocol/codex-acp@2.5.0"].
@@ -433,6 +435,16 @@ func (c Config) Validate() error {
 		seen[a.ID] = true
 		if len(a.Command) == 0 {
 			return fmt.Errorf("agents[%s].command is required", a.ID)
+		}
+		if a.PromptIdleTimeout != "" {
+			if d, err := time.ParseDuration(a.PromptIdleTimeout); err != nil || d < 0 {
+				return fmt.Errorf("agents[%s].promptIdleTimeout must be a nonnegative duration", a.ID)
+			}
+		}
+		if a.CancelGrace != "" {
+			if d, err := time.ParseDuration(a.CancelGrace); err != nil || d <= 0 {
+				return fmt.Errorf("agents[%s].cancelGrace must be a positive duration", a.ID)
+			}
 		}
 		if login := a.Login; login != nil {
 			if len(login.Command) == 0 || strings.TrimSpace(login.Command[0]) == "" {

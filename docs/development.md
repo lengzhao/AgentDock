@@ -142,3 +142,11 @@ schedule 包提供固定文件持久表、并发/文件锁、平台/会话/用�
 ## Cursor 原生 ACP
 
 Cursor 使用本机 CLI acp 子命令与 cursor_login，不使用 registry 未安装的相对 archive cmd。agents add 只追加 Agent，可显式设默认；不会重新执行平台登录。CLI 与配置保留测试、fake Cursor auth+MCP 定时器端到端测试覆盖接入边界，详见 [cursor.md](cursor.md)。
+
+## ACP 会话无进展检测
+
+每个 `agents[]` 条目可设 `promptIdleTimeout: 10m` 和 `cancelGrace: 15s`，省略时使用 AgentKit 的这两个默认值。将前者设为 `0` 可关闭检测。检测依赖适配器报告工具和审批状态，所有工具和审批结束后重新计时。对不报告工具状态的适配器，可延长时限或关闭检测。
+
+主请求超时先请求取消，超过宽限期才回收对应进程组。只有确认取消或确认进程组退出且能恢复原会话，才会尝试一次续跑。可搜索日志 `prompt stalled`、`continuing stalled session` 和 `recovery failed` 核查经过。
+
+AgentDock 从 AgentKit v0.4.62 起支持上述检测配置。可以用 `GOWORK=off go test ./...` 验证锁定版本。
