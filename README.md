@@ -112,6 +112,8 @@ The executable uses PluginKit `app.Main` with the original Cobra command tree as
 
 ### Multiple Taskloom connections
 
+Use `agentdock setup --taskloom-account` to discover owned Agents, bind executors and renew temporary credentials. See [configuration and migration](docs/taskloom-account.md). Independent Agent credentials remain supported.
+
 After chat setup, run `agentdock setup --taskloom-user-mcp --taskloom-url https://tasks.example.org/v1` and enter a personal credential. Setup checks the human identity via `/me` and stores a keyring reference. Alternatively, configure HTTP MCP defaults with Bearer credential references:
 
 ```yaml

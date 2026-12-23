@@ -65,6 +65,29 @@ func TestSetupTaskloomAddsConnectionAndKeepsPrimary(t *testing.T) {
 	if !ok || tl.Settings["owners"] != "admin" || tl.Settings["baseUrl"] != srv.URL+"/v1" {
 		t.Fatalf("taskloom connection = %+v", tl)
 	}
+	tl.Settings["agentId"] = "claude"
+	tl.Settings["policy"] = "auto"
+	tl.Credentials = map[string]string{"id": "env:OLD_AGENT", "secret": "env:OLD_KEY"}
+	t.Setenv("OLD_AGENT", "bot")
+	cfg.UpsertPlatform(tl)
+	if err := config.Save(rootEnv.paths.ConfigFile, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cmd = newSetupCmd()
+	cmd.SetIn(strings.NewReader("tl-secret\n"))
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--platform", "taskloom", "--app-secret-stdin", "--taskloom-url", srv.URL + "/v1", "--taskloom-owners", "admin"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = config.Load(rootEnv.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, _ = cfg.Connection("taskloom")
+	if tl.Settings["agentId"] != "claude" || tl.Settings["policy"] != "auto" {
+		t.Fatal("lost route or policy")
+	}
 	raw, _ := os.ReadFile(rootEnv.paths.ConfigFile)
 	if strings.Contains(string(raw), "tl-secret") || strings.Contains(out.String(), "tl-secret") {
 		t.Fatal("credential leaked into config or output")
@@ -140,5 +163,81 @@ func TestPersonalMCPSetup(t *testing.T) {
 		if ok != (secret == "personal-value") || ok && (!strings.HasPrefix(server.Secret, "keyring://") || server.URL != srv.URL+"/v1/mcp") {
 			t.Fatal("wrong personal MCP config")
 		}
+	}
+}
+
+func TestTaskloomAccountDiscoveryAndMigration(t *testing.T) {
+	prev := rootEnv
+	t.Cleanup(func() { rootEnv = prev })
+	rootEnv = &env{paths: config.ResolvePaths(t.TempDir()), storeOverride: "memory"}
+	if err := rootEnv.paths.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer owner-value" {
+			t.Error("unexpected mutation or token")
+			w.WriteHeader(403)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/me":
+			w.Write([]byte(`{"Kind":"human","Subject":"rock","Tenant":"t"}`))
+		case "/v1/agents":
+			w.Write([]byte(`[{"Kind":"agent","Subject":"a","Name":"Atlas","OwnerID":"rock","Active":true},{"Kind":"agent","Subject":"b","Name":"Forge","OwnerID":"rock","Active":true},{"Kind":"agent","Subject":"inactive","OwnerID":"rock","Active":false}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg := config.Default()
+	cfg.Platforms[0].AppIDRef = "env:ID"
+	cfg.Platforms[0].AppSecretRef = "env:SECRET"
+	cfg.Agents = []config.Agent{{ID: "codex", Command: []string{"npx"}}, {ID: "fast", Extends: "codex", Effort: "low"}}
+	cfg.Runtime.DefaultAgent = "codex"
+	cfg.MCP = map[string]config.MCPServer{"taskloom": {URL: srv.URL + "/v1/mcp", Secret: "env:PERSONAL"}}
+	cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"instance": "atlas", "tenant": "t", "policy": "server", "baseUrl": srv.URL + "/v1"}, Credentials: map[string]string{"id": "env:BOT", "secret": "env:STATIC"}})
+	t.Setenv("PERSONAL", "owner-value")
+	t.Setenv("BOT", "a")
+	if err := config.Save(rootEnv.paths.ConfigFile, cfg); err != nil {
+		t.Fatal(err)
+	}
+	run := func(input string, args ...string) error {
+		cmd := newSetupCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		if strings.Contains(out.String(), "owner-value") {
+			t.Fatal("credential printed")
+		}
+		return err
+	}
+	if run("", "--taskloom-migrate", "--taskloom-bind", "atlas:b=fast") == nil {
+		t.Fatal("changed an existing identity")
+	}
+	if err := run("", "--taskloom-migrate"); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := config.Load(rootEnv.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"instance": "inactive", "subject": "inactive", "tenant": "t"}})
+	if err := config.Save(rootEnv.paths.ConfigFile, migrated); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("forge:2:fast\n\n", "--taskloom-account"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := config.Load(rootEnv.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atlas, _ := after.Connection("taskloom-atlas")
+	forge, _ := after.Connection("taskloom-forge")
+	if after.Taskloom == nil || after.Taskloom.Credential != "env:PERSONAL" || after.MCP["taskloom"].Secret != "" || atlas.Settings["subject"] != "a" || len(atlas.References()) != 0 || forge.Settings["subject"] != "b" || forge.Settings["agentId"] != "fast" {
+		t.Fatal("incorrect migration")
 	}
 }

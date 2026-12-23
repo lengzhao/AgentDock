@@ -54,6 +54,9 @@ func Detect(ctx context.Context, cfg config.Config, timeout time.Duration) []Inf
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	if effective, err := cfg.Effective(); err == nil {
+		cfg = effective
+	}
 	out := make([]Info, 0, len(cfg.Agents))
 	for _, a := range cfg.Agents {
 		out = append(out, detectOne(ctx, a, timeout))

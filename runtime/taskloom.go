@@ -26,7 +26,10 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	id := "platform." + connection.ConnectionKey()
 	graph[id+".feed"] = Node{
 		"use":    "platform/taskloom",
-		"config": Node{"baseUrl": base, "authorizationEnv": authorizationEnv(connection)},
+		"config": Node{"baseUrl": base, "authorizationEnv": authorizationEnv(connection), "agentId": connection.Settings["agentId"]},
+	}
+	if connection.DynamicTaskloom() {
+		graph[id+".feed"].(Node)["use"] = taskloom.DynamicKind
 	}
 	if connection.TaskloomPolicy() == "server" {
 		graph[id] = Node{"use": taskloom.RouteKind, "deps": Node{"inner": id + ".feed"}}
@@ -40,6 +43,9 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 		"use":    taskloom.OwnersKind,
 		"config": Node{"instance": connection.Settings["instance"], "baseUrl": base, "secret": secrets.AppSecret, "owners": owners, "policy": connection.TaskloomPolicy(), "account": secrets.AppID, "tenant": connection.Settings["tenant"]},
 		"deps":   Node{"inner": id + ".feed"},
+	}
+	if connection.DynamicTaskloom() {
+		graph[id].(Node)["deps"].(Node)["authorization"] = id + ".feed"
 	}
 	return id
 }

@@ -22,25 +22,27 @@ import (
 )
 
 type setupFlags struct {
-	userMCP         bool
-	input           io.Reader
-	agentIDs        []string
-	platformKind    string
-	authPlugin      string
-	appID           string
-	secretStdin     bool
-	allowFrom       string
-	nonInteract     bool
-	noAddons        bool
-	tenantBrand     string
-	taskloomURL     string
-	taskloomOwns    string
-	instance        string
-	switchFrom      string
-	restartTaskloom bool
-	verifiedAgent   string
-	verifiedTenant  string
-	expectedStarts  int
+	account, migrate bool
+	bindings         []string
+	userMCP          bool
+	input            io.Reader
+	agentIDs         []string
+	platformKind     string
+	authPlugin       string
+	appID            string
+	secretStdin      bool
+	allowFrom        string
+	nonInteract      bool
+	noAddons         bool
+	tenantBrand      string
+	taskloomURL      string
+	taskloomOwns     string
+	instance         string
+	switchFrom       string
+	restartTaskloom  bool
+	verifiedAgent    string
+	verifiedTenant   string
+	expectedStarts   int
 }
 
 func newSetupCmd() *cobra.Command {
@@ -70,6 +72,9 @@ holds references.`,
 	f.BoolVar(&flags.nonInteract, "non-interactive", false, "never prompt; fail when a required value is missing")
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
+	f.BoolVar(&flags.account, "taskloom-account", false, "discover owned Agents using one personal credential")
+	f.BoolVar(&flags.migrate, "taskloom-migrate", false, "convert matching static Taskloom instances to renewable credentials")
+	f.StringArrayVar(&flags.bindings, "taskloom-bind", nil, "bind instance:subject=executor (repeatable, default for unnamed)")
 	f.BoolVar(&flags.userMCP, "taskloom-user-mcp", false, "configure the owner chat MCP using a Taskloom personal credential")
 	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
 	f.StringVar(&flags.instance, "taskloom-instance", "", "additional Taskloom connection name")
@@ -106,7 +111,16 @@ func runSetup(cmd *cobra.Command, flags *setupFlags) error {
 
 	// An install that already has a valid config must not be silently rewritten.
 	cfg, loadErr := config.Load(paths.ConfigFile)
+	if flags.account || flags.migrate || len(flags.bindings) > 0 || (flags.platformKind == "taskloom" && flags.instance == "" && flags.taskloomOwns == "" && !flags.nonInteract && !flags.secretStdin && flags.switchFrom == "" && !flags.restartTaskloom) {
+		if loadErr != nil {
+			return loadErr
+		}
+		return setupAccount(ctx, out, cfg, flags, store)
+	}
 	if flags.userMCP {
+		if cfg.Taskloom != nil {
+			return errors.New("use --taskloom-account --app-secret-stdin to rotate the personal key")
+		}
 		if loadErr != nil {
 			return loadErr
 		}
@@ -299,6 +313,9 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 		key += "-" + flags.instance
 	}
 	candidate, exists := cfg.Connection(key)
+	if exists && candidate.DynamicTaskloom() {
+		return errors.New("use --taskloom-bind to update this dynamic instance")
+	}
 	if exists && candidate.Kind != kind {
 		return errors.New("platform connection name already in use")
 	}
@@ -352,10 +369,17 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 		flags.verifiedTenant = result.Settings["tenant"]
 		flags.expectedStarts = 1
 		for _, other := range cfg.Platforms {
-			if other.Kind != kind || other.ConnectionKey() == key || other.Settings["tenant"] != flags.verifiedTenant || (!flags.restartTaskloom && other.Settings["baseUrl"] != result.Settings["baseUrl"]) {
+			base := other.Settings["baseUrl"]
+			if other.DynamicTaskloom() && cfg.Taskloom != nil {
+				base = cfg.Taskloom.BaseURL
+			}
+			if other.Kind != kind || other.ConnectionKey() == key || other.Settings["tenant"] != "" && other.Settings["tenant"] != flags.verifiedTenant || (!flags.restartTaskloom && base != result.Settings["baseUrl"]) {
 				continue
 			}
-			id, err := credentials.NewResolver(store, os.LookupEnv).Resolve(ctx, other.References()["id"])
+			id := other.Settings["subject"]
+			if !other.DynamicTaskloom() {
+				id, err = credentials.NewResolver(store, os.LookupEnv).Resolve(ctx, other.References()["id"])
+			}
 			if err != nil {
 				return fmt.Errorf("cannot verify identity of %s", other.ConnectionKey())
 			}
@@ -364,7 +388,7 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 			}
 			// Startup logs identify only tenant and Agent, so count all matching servers.
 			flags.expectedStarts++
-			if other.Settings["baseUrl"] == result.Settings["baseUrl"] {
+			if base == result.Settings["baseUrl"] {
 				return fmt.Errorf("Taskloom account already configured as %s", other.ConnectionKey())
 			}
 		}
@@ -374,6 +398,13 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 		return err
 	}
 	candidate.Credentials = saved.References
+	if kind == config.TaskloomKind {
+		for _, key := range []string{"agentId", "policy"} {
+			if v := candidate.Settings[key]; v != "" {
+				saved.Settings[key] = v
+			}
+		}
+	}
 	candidate.Settings = saved.Settings
 	if flags.instance != "" {
 		candidate.Settings["instance"] = flags.instance

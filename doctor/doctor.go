@@ -88,6 +88,15 @@ type Options struct {
 // recorded and the next layer still reports.
 func Run(ctx context.Context, opt Options) Report {
 	var rep Report
+	if opt.Config != nil && opt.ConfigErr == nil {
+		effective, err := opt.Config.Effective()
+		if err != nil {
+			opt.ConfigErr = err
+			opt.Config = nil
+		} else {
+			opt.Config = &effective
+		}
+	}
 
 	// Layer 1: configuration.
 	if opt.ConfigErr != nil {
@@ -118,6 +127,32 @@ func Run(ctx context.Context, opt Options) Report {
 				if value, err := credentials.NewResolver(opt.Store, os.LookupEnv).Resolve(ctx, server.Secret); err != nil || value == "" {
 					check.Level = LevelFail
 					check.Detail = "credential unavailable"
+				} else if name == config.TaskloomKind && opt.Config.Taskloom != nil {
+					viewer, agents, e := taskloom.NewAccount(opt.Config.Taskloom.BaseURL, value).Discover(ctx)
+					if e != nil {
+						check.Level = LevelFail
+						check.Detail = "personal identity or Agent discovery failed"
+					} else {
+						check.Detail = "personal identity and Agent directory verified"
+						for _, p := range opt.Config.Platforms {
+							if !p.DynamicTaskloom() {
+								continue
+							}
+							binding := Check{Name: "taskloom/" + p.ConnectionKey(), Level: LevelFail, Detail: "inactive, unknown or mismatched Agent"}
+							for _, a := range agents {
+								if a.Subject == p.Settings["subject"] && a.Active && (p.Settings["tenant"] == "" || p.Settings["tenant"] == viewer.Tenant) {
+									id := p.Settings["agentId"]
+									if id == "" {
+										id = opt.Config.Runtime.DefaultAgent
+									}
+									executor, _ := opt.Config.Agent(id)
+									binding.Level = LevelOK
+									binding.Detail = fmt.Sprintf("configured executor=%s model=%q effort=%q", id, executor.Model, executor.Effort)
+								}
+							}
+							rep.Checks = append(rep.Checks, binding)
+						}
+					}
 				} else if name == config.TaskloomKind && strings.HasSuffix(server.URL, "/mcp") {
 					viewer, err := taskloom.Me(ctx, nil, strings.TrimSuffix(server.URL, "/mcp"), value)
 					if err != nil || viewer.Kind != "human" || viewer.Subject == "" {

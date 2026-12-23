@@ -113,3 +113,35 @@ func TestNamedTaskloomValidation(t *testing.T) {
 		t.Fatal("named connection selected as primary")
 	}
 }
+
+func TestAccountAndExecutionConfig(t *testing.T) {
+	c := validConfig()
+	base := c.Agents[0]
+	c.Agents = append(c.Agents, Agent{ID: "fast", Extends: base.ID, Model: "m", Effort: "low"})
+	c.Taskloom = &TaskloomAccount{BaseURL: "https://local.example/v1", Credential: "env:USER_KEY"}
+	p := Platform{Kind: "taskloom", Settings: map[string]string{"subject": "a", "agentId": "fast", "instance": "forge"}}
+	c.UpsertPlatform(p)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	effective, err := c.Effective()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := effective.Agent("fast")
+	if !reflect.DeepEqual(a.Command, base.Command) || a.Model != "m" || a.Effort != "low" || effective.MCP["taskloom"].Secret != "env:USER_KEY" || c.MCP != nil || p.Settings["baseUrl"] != "" {
+		t.Fatal("wrong expansion")
+	}
+	for _, tc := range []struct{ key, val string }{{"baseUrl", "https://elsewhere.example/v1"}, {"agentId", "missing"}} {
+		prev := p.Settings[tc.key]
+		p.Settings[tc.key] = tc.val
+		if c.Validate() == nil {
+			t.Fatal("accepted", tc.key)
+		}
+		p.Settings[tc.key] = prev
+	}
+	c.Agents = append(c.Agents, Agent{ID: "nested", Extends: "fast"})
+	if c.Validate() == nil {
+		t.Fatal("nested inheritance")
+	}
+}

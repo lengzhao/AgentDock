@@ -7,6 +7,8 @@ on:
 
 jobs:
   test:
+    env:
+      GOWORK: "off"
     strategy:
       fail-fast: false
       matrix:

@@ -31,6 +31,9 @@ func (p Platform) TaskloomPolicy() string {
 	if mode := p.Settings["policy"]; mode != "" {
 		return mode
 	}
+	if p.DynamicTaskloom() {
+		return "server"
+	}
 	return "ask"
 }
 

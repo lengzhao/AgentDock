@@ -109,6 +109,8 @@ Claude 登录与专用配置目录见 [Claude 登录与配置目录](docs/claude
 
 ## 连接多个 Taskloom
 
+推荐运行 `agentdock setup --taskloom-account`，一次配置个人 Key，按需选择 Agent 和执行器。详见[动态凭证、模型配置和迁移](docs/taskloom-account.md)。以下独立凭证模式仍可用。
+
 已有聊天配置后，运行以下命令，按提示输入一次个人凭证。命令会通过 `/me` 确认身份为人，并将凭证保存在系统凭证库。
 
 ```sh

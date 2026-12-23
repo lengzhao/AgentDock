@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -350,6 +351,102 @@ func TestPersonalMCPWithAndWithoutNamedAgent(t *testing.T) {
 			} else if len(servers) != 0 {
 				t.Fatalf("unexpected MCP for %+v", tc)
 			}
+		}
+	}
+}
+
+func TestDynamicTaskloomExecution(t *testing.T) {
+	denied := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if strings.HasSuffix(r.URL.Path, "/sessions") {
+			if auth != "Bearer PERSONAL" || r.Header.Get("Idempotency-Key") == "" || r.Method != "POST" {
+				t.Error("wrong exchange")
+			}
+			id := strings.Split(r.URL.Path, "/")[3]
+			if id == "offline" {
+				denied <- struct{}{}
+				w.WriteHeader(403)
+				return
+			}
+			fmt.Fprintf(w, `{"ID":"sid-%s","Secret":"key-%s","ExpiresAt":%q}`, id, id, time.Now().Add(time.Hour).Format(time.RFC3339))
+			return
+		}
+		if !strings.HasPrefix(auth, "Bearer key-") {
+			t.Error("personal credential leaked into feed")
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/me":
+			fmt.Fprintf(w, `{"Kind":"agent","Subject":%q,"Tenant":"t"}`, strings.TrimPrefix(auth, "Bearer key-"))
+		case "/v1/tasks":
+			fmt.Fprint(w, `[{"Task":{"ID":"A","Owner":"admin","Title":"test"},"NextActor":"assignee","ForMe":true}]`)
+		case "/v1/tasks/A":
+			fmt.Fprint(w, `{"Task":{"ID":"A","Title":"test"},"Commits":[{"Sequence":1,"Kind":"create","Author":"admin"}]}`)
+		case "/v1/changes":
+			fmt.Fprint(w, `{"Cursor":"0","Changes":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg := testConfig()
+	cfg.Platforms[0].AppIDRef = "env:APP_ID"
+	cfg.Platforms[0].AppSecretRef = "env:APP_SECRET"
+	cfg.Taskloom = &config.TaskloomAccount{BaseURL: srv.URL + "/v1", Credential: "env:PERSONAL"}
+	cfg.Agents = append(cfg.Agents, config.Agent{ID: "fast", Extends: "codex", Model: "small", Effort: "low"})
+	cfg.Scheduling.Disabled = true
+	bindings := map[string]string{"atlas": "claude", "forge": "fast"}
+	for name, target := range bindings {
+		cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"subject": name, "instance": name, "agentId": target, "tenant": "t"}})
+	}
+	cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"subject": "offline", "instance": "offline", "tenant": "t", "policy": "ask", "owners": "admin"}})
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	res := credentials.NewResolver(credentials.NewMemoryStore(), func(k string) (string, bool) { return k, true })
+	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: t.TempDir(), StateDir: t.TempDir(), InstanceDir: t.TempDir()}, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-denied:
+		t.Fatal("build exchanged a credential")
+	default:
+	}
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	account := taskloom.NewAccount(srv.URL+"/v1", "PERSONAL")
+	for _, name := range []string{"offline", "atlas", "forge"} {
+		feed, ok := build.GetByID[*taskloom.DynamicFeed](result, "platform.taskloom-"+name+".feed")
+		if !ok {
+			t.Fatal("missing feed", name)
+		}
+		wg.Go(func() { feed.Serve(ctx, account, name, "t") })
+	}
+	select {
+	case <-denied:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	offline, _ := build.GetByID[*taskloom.DynamicFeed](result, "platform.taskloom-offline.feed")
+	if _, err := offline.SessionMCPServers(ctx); err == nil {
+		t.Fatal("offline feed accepted MCP")
+	}
+	mux, _ := build.GetByID[*multiplex.Platform](result, "platform.multiplex")
+	if err = mux.SetContributions(build.CollectInstances[agentkit.Platform](result)); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := build.GetByID[*taskloom.SessionMCP](result, "session.taskloom-mcp")
+	for name, target := range bindings {
+		feed, _ := build.GetByID[agentkit.Platform](result, "platform.taskloom-"+name)
+		event, err := feed.Receive(ctx)
+		if err != nil || string(event.Envelope.AgentID) != target {
+			t.Fatal(name, event.Envelope.AgentID, err)
+		}
+		servers, err := m.SessionMCPServers(rctx.WithRoute(ctx, event.Envelope.Route))
+		if err != nil || len(servers) != 1 || servers[0].HTTP.Headers["Authorization"] != "Bearer key-"+name {
+			t.Fatal("wrong Agent credential", err)
 		}
 	}
 }

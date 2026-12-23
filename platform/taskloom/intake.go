@@ -47,7 +47,14 @@ func (f *OwnerFilter) request(ctx context.Context, path, key string, input, outp
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", f.auth)
+	auth := f.auth
+	if f.authSource != nil {
+		auth, err = f.authSource.Authorization()
+		if err != nil {
+			return err
+		}
+	}
+	req.Header.Set("Authorization", auth)
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", key)

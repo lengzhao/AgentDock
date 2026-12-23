@@ -217,3 +217,24 @@ func TestACPLoginConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalEnvExcludedFromEveryAgent(t *testing.T) {
+	cfg := testConfig()
+	cfg.Taskloom = &config.TaskloomAccount{BaseURL: "https://example.org/v1", Credential: "env:PERSONAL"}
+	graph, _, err := runtime.Graph(cfg, runtime.Layout{Home: t.TempDir(), StateDir: t.TempDir(), InstanceDir: t.TempDir()}, runtime.Secrets{AppID: "id", AppSecret: "secret", MCP: map[string]string{"taskloom": "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range graph["loop.default"].(runtime.Node)["deps"].(runtime.Node)["agents"].([]any) {
+		excluded, _ := agent.(runtime.Node)["config"].(runtime.Node)["excludeEnv"].([]any)
+		if len(excluded) != 1 || excluded[0] != "PERSONAL" {
+			t.Fatal("missing exclusion", excluded)
+		}
+	}
+
+	cfg.Agents[0].Env = map[string]string{"ALIAS": "env:PERSONAL"}
+	_, _, err = runtime.Graph(cfg, runtime.Layout{Home: t.TempDir(), StateDir: t.TempDir(), InstanceDir: t.TempDir()}, runtime.Secrets{AppID: "id", AppSecret: "secret", MCP: map[string]string{"taskloom": "test"}, AgentEnv: map[string]map[string]string{"claude": {"ALIAS": "test"}}})
+	if err == nil {
+		t.Fatal("personal key accepted through alias")
+	}
+}

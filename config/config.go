@@ -36,6 +36,7 @@ const EnvHome = "AGENTDOCK_HOME"
 
 // Config is the whole user configuration.
 type Config struct {
+	Taskloom    *TaskloomAccount     `yaml:"taskloom,omitempty"`
 	MCP         map[string]MCPServer `yaml:"mcp,omitempty"`
 	Scheduling  Scheduling           `yaml:"schedule,omitempty"`
 	Platforms   []Platform           `yaml:"platforms,omitempty"`
@@ -110,6 +111,9 @@ type AgentLogin struct {
 
 // Agent is one ACP adapter entry.
 type Agent struct {
+	Extends string `yaml:"extends,omitempty"`
+	Model   string `yaml:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty"`
 	// ID is the agent id referenced by loop.defaultAgent and /agent use.
 	ID string `yaml:"id"`
 	// Command is the adapter argv, e.g. ["npx","-y","@agentclientprotocol/codex-acp@2.5.0"].
@@ -341,7 +345,7 @@ func (c *Config) applyDefaults() {
 		c.Service.ThrottleSeconds = 10
 	}
 	for i := range c.Agents {
-		if c.Agents[i].Cwd == "" {
+		if c.Agents[i].Cwd == "" && c.Agents[i].Extends == "" {
 			c.Agents[i].Cwd = c.Runtime.WorkDir
 		}
 	}
@@ -365,6 +369,10 @@ func (server MCPServer) ValidateURL() error {
 
 // Validate checks structural rules without accessing credentials or the network.
 func (c Config) Validate() error {
+	c, err := c.Effective()
+	if err != nil {
+		return err
+	}
 	for name, server := range c.MCP {
 		if !mcpName.MatchString(name) || name == "agentdock" {
 			return errors.New("invalid MCP name (agentdock is reserved)")
@@ -503,6 +511,9 @@ func validatePlatform(p Platform) error {
 			return errors.New("platform.settings must not contain credential values; use platform.credentials references")
 		}
 	}
+	if p.DynamicTaskloom() {
+		return nil
+	}
 	refs := p.References()
 	if len(p.Credentials) == 0 {
 		if _, err := credentials.ParseRef(p.AppIDRef); err != nil {
@@ -551,6 +562,9 @@ func LooksLikeSecretName(name string) bool {
 // References returns current role references, with legacy app references as fallback.
 func (p Platform) References() map[string]string {
 	refs := map[string]string{}
+	if p.DynamicTaskloom() {
+		return refs
+	}
 	if len(p.Credentials) > 0 {
 		for k, v := range p.Credentials {
 			refs[k] = v

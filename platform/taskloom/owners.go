@@ -37,8 +37,11 @@ type OwnersConfig struct {
 	Owners   []string `json:"owners"`
 }
 
+type AuthorizationSource interface{ Authorization() (string, error) }
+
 type OwnersDeps struct {
-	Inner agentkit.Platform `json:"inner"`
+	Authorization AuthorizationSource `json:"authorization,omitempty"`
+	Inner         agentkit.Platform   `json:"inner"`
 }
 
 // OwnerFilter checks the current owner and delegation on every wake
@@ -48,6 +51,7 @@ type OwnerFilter struct {
 	sessionPrefix string
 	inner         agentkit.Platform
 	base          string
+	authSource    AuthorizationSource
 	auth          string
 	allowed       map[string]bool
 	http          *http.Client
@@ -75,7 +79,7 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	if len(allowed) == 0 {
 		return nil, errors.New("taskloom owner filter requires at least one owner")
 	}
-	if cfg.BaseURL == "" || cfg.Secret == "" {
+	if cfg.BaseURL == "" || (cfg.Secret == "" && deps.Authorization == nil) {
 		return nil, errors.New("taskloom owner filter requires baseUrl and credential")
 	}
 	if cfg.Policy == "" {
@@ -88,6 +92,7 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 		instance:      cfg.Instance,
 		sessionPrefix: SessionPrefix(cfg.BaseURL, cfg.Tenant, cfg.Account),
 		inner:         deps.Inner,
+		authSource:    deps.Authorization,
 		base:          strings.TrimRight(cfg.BaseURL, "/"),
 		auth:          "Bearer " + cfg.Secret,
 		allowed:       allowed,

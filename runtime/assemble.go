@@ -69,6 +69,10 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 	if err := cfg.Validate(); err != nil {
 		return nil, "", err
 	}
+	cfg, err := cfg.Effective()
+	if err != nil {
+		return nil, "", err
+	}
 	primary := cfg.Primary()
 	platformKind := "platform/" + primary.Kind
 	domain := "https://open.larksuite.com"
@@ -77,6 +81,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 		domain = "https://open.feishu.cn"
 	}
 
+	personalRef, _ := credentials.ParseRef(cfg.MCP[config.TaskloomKind].Secret)
 	agents := make([]any, 0, len(cfg.Agents))
 	for _, a := range cfg.Agents {
 		env := a.Env
@@ -84,6 +89,9 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			env = resolved
 		}
 		for key, value := range a.Env {
+			if !personalRef.IsZero() && (strings.TrimSpace(value) == strings.TrimSpace(cfg.MCP[config.TaskloomKind].Secret) || (env[key] != "" && env[key] == secrets.MCP[config.TaskloomKind])) {
+				return nil, "", fmt.Errorf("agent %s environment %s cannot use the personal Taskloom credential", a.ID, key)
+			}
 			if (strings.HasPrefix(value, "keyring://") || strings.HasPrefix(value, "env:")) && (env[key] == value || env[key] == "") {
 				return nil, "", fmt.Errorf("agent %s environment %s has not been resolved", a.ID, key)
 			}
@@ -96,6 +104,15 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			"autoApprove":                a.AutoApprove,
 			"authMethod":                 a.AuthMethod,
 			"env":                        toAnyMap(env),
+		}
+		if personalRef.Kind == credentials.RefEnv {
+			adapter["excludeEnv"] = []any{personalRef.Name}
+		}
+		if a.Model != "" {
+			adapter["model"] = a.Model
+		}
+		if a.Effort != "" {
+			adapter["effort"] = a.Effort
 		}
 		if a.AuthHint != "" {
 			adapter["authHint"] = a.AuthHint
@@ -272,6 +289,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			single := cfg.AsSinglePlatform(connection.Kind)
 			single.Scheduling.Disabled = true
 			single.MCP = nil
+			single.Taskloom = nil
 			scoped := layout
 			scoped.StateDir = filepath.Join(layout.StateDir, "platforms", connection.Kind)
 			resolved := secrets.Platforms[connection.Kind]
@@ -348,8 +366,31 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	// A missing credential is the most common first-run failure, so the message
 	// names the reference and the command that fixes it instead of only the
 	// backend error.
+	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	cfg, err := cfg.Effective()
+	if err != nil {
+		return nil, nil, err
+	}
+	var bindings []binding
+	var personal string
+	var account *taskloom.Account
+	if cfg.Taskloom != nil {
+		secret, err := res.Resolve(ctx, cfg.Taskloom.Credential)
+		if err != nil || secret == "" {
+			return nil, nil, fmt.Errorf("Taskloom personal credential unavailable")
+		}
+		personal = secret
+		account = taskloom.NewAccount(cfg.Taskloom.BaseURL, secret)
+	}
 	resolvedPlatforms := make(map[string]Secrets, len(cfg.Connections()))
 	for _, connection := range cfg.Connections() {
+		if connection.DynamicTaskloom() {
+			id := connection.Settings["subject"]
+			resolvedPlatforms[connection.ConnectionKey()] = Secrets{AppID: id}
+			continue
+		}
 		values := map[string]string{}
 		for role, ref := range connection.References() {
 			value, err := res.Resolve(ctx, ref)
@@ -364,6 +405,10 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	resolved.Platforms = resolvedPlatforms
 	resolved.MCP = map[string]string{}
 	for name, server := range cfg.MCP {
+		if name == config.TaskloomKind && account != nil {
+			resolved.MCP[name] = personal
+			continue
+		}
 		value, err := res.Resolve(ctx, server.Secret)
 		if err != nil || value == "" {
 			return nil, nil, fmt.Errorf("cannot resolve mcp.%s.secret", name)
@@ -382,12 +427,16 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	// AgentKit's platform/taskloom reads its credential from the environment
 	// at construction only; expose it for the build and remove it before any
 	// agent subprocess can inherit it.
-	if _, ok := cfg.Connection(config.TaskloomKind); ok {
+	for _, p := range cfg.Connections() {
+		if p.Kind != config.TaskloomKind || p.DynamicTaskloom() {
+			continue
+		}
 		taskloomBuildMu.Lock()
 		defer taskloomBuildMu.Unlock()
+		break
 	}
 	for _, p := range cfg.Connections() {
-		if p.Kind != config.TaskloomKind {
+		if p.Kind != config.TaskloomKind || p.DynamicTaskloom() {
 			continue
 		}
 		key := authorizationEnv(p)
@@ -406,6 +455,14 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 		return nil, nil, fmt.Errorf("assemble runner: %w", err)
 	}
 	for index, connection := range cfg.Connections() {
+		if connection.DynamicTaskloom() {
+			f, ok := build.GetByID[*taskloom.DynamicFeed](result, "platform."+connection.ConnectionKey()+".feed")
+			if !ok {
+				return nil, nil, fmt.Errorf("missing dynamic feed for %s", connection.ConnectionKey())
+			}
+			bindings = append(bindings, binding{f, connection.Settings["subject"], connection.Settings["tenant"]})
+			continue
+		}
 		id := "env.default"
 		if index > 0 {
 			id = "env." + connection.Kind
@@ -416,6 +473,9 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 				return nil, nil, err
 			}
 		}
+	}
+	if len(bindings) > 0 {
+		runner = &leaseRunner{Runner: runner, account: account, bindings: bindings}
 	}
 	return runner, result, nil
 }
