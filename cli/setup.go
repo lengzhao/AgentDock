@@ -17,10 +17,12 @@ import (
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/platform"
+	"github.com/lengzhao/AgentDock/platform/taskloom"
 	"github.com/lengzhao/AgentDock/setup"
 )
 
 type setupFlags struct {
+	userMCP         bool
 	input           io.Reader
 	agentIDs        []string
 	platformKind    string
@@ -68,6 +70,7 @@ holds references.`,
 	f.BoolVar(&flags.nonInteract, "non-interactive", false, "never prompt; fail when a required value is missing")
 	f.StringVar(&flags.tenantBrand, "tenant-brand", "", "confirmation page edition: feishu (China) or lark (international); defaults to --platform")
 	f.BoolVar(&flags.noAddons, "no-addons", false, "do not prefill scopes/events on the registration page; configure them manually")
+	f.BoolVar(&flags.userMCP, "taskloom-user-mcp", false, "configure the owner chat MCP using a Taskloom personal credential")
 	f.StringVar(&flags.taskloomURL, "taskloom-url", "", "taskloom: API root (default http://127.0.0.1:8899/v1)")
 	f.StringVar(&flags.instance, "taskloom-instance", "", "additional Taskloom connection name")
 	f.StringVar(&flags.switchFrom, "switch-taskloom-from", "", "confirm replacement of this exact current Taskloom Agent ID")
@@ -103,6 +106,55 @@ func runSetup(cmd *cobra.Command, flags *setupFlags) error {
 
 	// An install that already has a valid config must not be silently rewritten.
 	cfg, loadErr := config.Load(paths.ConfigFile)
+	if flags.userMCP {
+		if loadErr != nil {
+			return loadErr
+		}
+		if flags.platformKind != "" || flags.instance != "" {
+			return errors.New("configure personal MCP separately from platform login")
+		}
+		base := strings.TrimRight(strings.TrimSpace(flags.taskloomURL), "/")
+		if base == "" && strings.HasSuffix(cfg.MCP[config.TaskloomKind].URL, "/mcp") {
+			base = strings.TrimSuffix(cfg.MCP[config.TaskloomKind].URL, "/mcp")
+		}
+		if base == "" {
+			base = taskloom.DefaultBaseURL
+		}
+		if cfg.MCP == nil {
+			cfg.MCP = map[string]config.MCPServer{}
+		}
+		server := config.MCPServer{URL: base + "/mcp"}
+		if err := server.ValidateURL(); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Taskloom API: %s\n", base)
+		value, err := readAppSecret(out, flags)
+		if err != nil {
+			return err
+		}
+		value = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(value), "Bearer "))
+		if value == "" {
+			return errors.New("empty personal credential")
+		}
+		viewer, err := taskloom.Me(ctx, nil, base, value)
+		if err != nil {
+			return err
+		}
+		if viewer.Kind != "human" || viewer.Subject == "" {
+			return errors.New("Taskloom MCP requires a human credential")
+		}
+		saved, err := platform.SaveLogin(ctx, store, cfg.InstallID, "mcp.taskloom", platform.LoginResult{Credentials: map[string]string{"id": viewer.Subject, "secret": value}})
+		if err != nil {
+			return err
+		}
+		server.Secret = saved.References["secret"]
+		cfg.MCP["taskloom"] = server
+		if err := config.Save(paths.ConfigFile, cfg); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Personal Taskloom MCP saved. Restart AgentDock to apply.")
+		return nil
+	}
 	switch {
 	case loadErr == nil:
 		fmt.Fprintf(out, "Found existing configuration at %s (default agent: %s).\n", paths.ConfigFile, cfg.Runtime.DefaultAgent)
@@ -244,9 +296,6 @@ func stepPlatform(ctx context.Context, out io.Writer, cfg *config.Config, flags 
 		if !config.ValidTaskloomInstance(flags.instance) {
 			return errors.New("invalid --taskloom-instance name")
 		}
-		if _, ok := cfg.Connection(config.TaskloomKind); !ok {
-			return errors.New("configure the default Taskloom account first")
-		}
 		key += "-" + flags.instance
 	}
 	candidate, exists := cfg.Connection(key)
@@ -358,6 +407,9 @@ func readAppSecret(out io.Writer, flags *setupFlags) (string, error) {
 	prompt := "Paste the app secret (input hidden): "
 	if flags.platformKind == config.TaskloomKind {
 		prompt = "Paste the Taskloom Agent credential (input hidden): "
+	}
+	if flags.userMCP {
+		prompt = "Paste the personal Taskloom credential (input hidden): "
 	}
 	if _, tty := terminalFD(in); flags.secretStdin || !tty {
 		prompt = ""

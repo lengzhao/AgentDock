@@ -109,7 +109,24 @@ Claude 登录与专用配置目录见 [Claude 登录与配置目录](docs/claude
 
 ## 连接多个 Taskloom
 
-先配置一个不带实例名的默认 Taskloom，再用以下命令添加其他服务器或 Agent。按提示输入对应凭据，配置完成后重启服务。
+已有聊天配置后，运行以下命令，按提示输入一次个人凭证。命令会通过 `/me` 确认身份为人，并将凭证保存在系统凭证库。
+
+```sh
+agentdock setup --taskloom-user-mcp --taskloom-url https://tasks.example.org/v1
+```
+
+也可在顶层配置 HTTP MCP。每个名称对应完整的 URL 和 Bearer 凭证引用，`agentdock` 保留给内置工具。
+
+```yaml
+mcp:
+  taskloom:
+    url: https://tasks.example.org/v1/mcp
+    secret: env:TASKLOOM_USER_KEY
+```
+
+所有已绑定的聊天平台主人私聊共用这组默认 MCP，群聊、非主人和定时任务不注入个人凭证。只在这些主人属于同一可信用户时启用。平台提供的同名 MCP 整体优先。未配置顶层 MCP 时，聊天保留原先使用无名 Taskloom Agent 的行为。
+
+接收任务时，每个 Agent 单独配置平台凭证，可直接添加命名实例。配置完成后重启服务。
 
 ```sh
 agentdock setup --platform taskloom --taskloom-instance atlas \
@@ -118,7 +135,7 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 
 实例名保存在 `settings.instance`，以小写字母开头，只允许小写字母、数字和连字符。使用相同实例名重新配置时只更新该连接。服务器、租户和 Agent 都相同的账号不能重复添加。
 
-聊天会话使用默认 Taskloom 的 MCP。任务会话使用接收该任务的连接，各连接分别保存凭据、审批记录和恢复状态。在主人私聊中，发送 `/taskloom policy @atlas` 查看指定实例的策略，发送 `/taskloom policy @atlas ask` 修改策略。省略实例名时操作默认连接。
+任务会话只使用接收该任务的连接提供的 Taskloom MCP，路由失败时不会回退到个人凭证。各连接分别保存凭据、审批记录和恢复状态。升级后使用 AgentKit 原生账号路由，旧任务可能开启新会话。在主人私聊中，发送 `/taskloom policy @atlas` 查看指定实例的本地策略，发送 `/taskloom policy @atlas ask` 修改策略。只有配置了无名本地策略连接时才可省略实例名。
 
 ## Taskloom 接单策略
 

@@ -75,7 +75,7 @@ func (p *Provider) UseCredentialStore(store credentials.Store) error {
 func (p *Provider) Commands() []agentkit.Command {
 	env := &command{p: p}
 	commands := []agentkit.Command{env}
-	if p.deps.Intake != nil {
+	if p.deps.Intake != nil || len(p.deps.NamedIntakes) > 0 {
 		commands = append(commands, &policyCommand{env})
 	}
 	return commands
@@ -104,6 +104,9 @@ func (*command) Description() string {
 	return "管理 Agent 环境变量：list | set | check | unset（Keychain 存储）"
 }
 func (*command) SanitizeArgsForLog(string) string { return "[REDACTED]" }
+
+// OwnerDM uses the same trusted ingress facts as owner-only commands.
+func (p *Provider) OwnerDM(ctx context.Context) bool { return (&command{p: p}).authorize(ctx) == nil }
 func (c *command) authorize(ctx context.Context) error {
 	platform, user := rctx.PlatformFromContext(ctx), rctx.UserIDFromContext(ctx)
 	owner, err := access.NewStore(c.p.cfg.AccessPath).Owner()

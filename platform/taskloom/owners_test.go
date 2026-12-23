@@ -111,7 +111,7 @@ func TestOwnerFilterRechecksDelegation(t *testing.T) {
 	}
 }
 
-func TestAccountSessionIsolation(t *testing.T) {
+func TestNativeRouteAndApprovalIsolation(t *testing.T) {
 	base := ownersServer(t, map[string]string{"A": "admin"})
 	route := func(id, tenant string) string {
 		p, err := NewOwnerFilter(OwnersConfig{Account: id, Tenant: tenant, Secret: "s", Owners: []string{"admin"}, BaseURL: base}, OwnersDeps{Inner: &queuePlatform{events: []agentkit.MessageEvent{wake("A")}}})
@@ -123,10 +123,10 @@ func TestAccountSessionIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
-		if !ok || !strings.HasSuffix(target.ChannelID, "-A") || !strings.Contains(ev.Message.Content[0].Text, "任务 A") {
+		if !ok || target.ChannelID != "A" || !strings.Contains(ev.Message.Content[0].Text, "任务 A") {
 			t.Fatal(target)
 		}
-		return target.ChannelID
+		return p.(*OwnerFilter).sessionPrefix
 	}
 	a := route("bot", "default")
 	if a != route("bot", "default") || a == route("bot2", "default") || a == route("bot", "other") {
@@ -162,10 +162,10 @@ func TestIntakeDeniedDoesNotRetry(t *testing.T) {
 }
 
 func TestServerRouteWithoutOwnerLookup(t *testing.T) {
-	r := accountRoute{&queuePlatform{[]agentkit.MessageEvent{wake("sibling")}}, "account-"}
+	r := accountRoute{&queuePlatform{[]agentkit.MessageEvent{wake("sibling")}}}
 	ev, err := r.Receive(context.Background())
 	target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
-	if err != nil || !ok || target.ChannelID != "account-sibling" {
+	if err != nil || !ok || target.ChannelID != "sibling" {
 		t.Fatalf("route %v %v", target, err)
 	}
 }

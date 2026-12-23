@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/lengzhao/agentkit/runtime/ingress"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/agentkit"
+	capacp "github.com/lengzhao/agentkit/cap/acp"
+	"github.com/lengzhao/agentkit/runtime/ingress"
 	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit"
 )
@@ -55,7 +56,7 @@ type OwnerFilter struct {
 	policy        atomic.Value
 }
 
-// SessionPrefix is shared by inbound routing and credential selection.
+// SessionPrefix is used for approval records and duplicate account checks.
 func SessionPrefix(base, tenant, account string) string {
 	scope := sha256.Sum256([]byte(strings.TrimRight(base, "/") + "\x00" + tenant + "\x00" + account))
 	return fmt.Sprintf("%x-", scope[:16])
@@ -133,7 +134,7 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 		task := target.ChannelID
 		delivery, _ := ingress.EventDeliveryFrom(ev.Envelope.Metadata)
 		if delivery != nil && delivery.Type == "task.stop" {
-			return rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: f.sessionPrefix + task}), nil
+			return ev, nil
 		}
 		finish := func(failed bool) {
 			if delivery != nil && delivery.Type == "task.update" {
@@ -167,9 +168,7 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 				continue
 			}
 		}
-		// Keep the original task ID for the lookup and the model message.
-		// Only the local conversation address is account-specific.
-		ev = rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: f.sessionPrefix + task})
+		// Preserve AgentKit’s account-bound delivery ID for MCP and recovery.
 		return neutralWake(ev), nil
 	}
 }
@@ -213,23 +212,30 @@ func neutralWake(ev agentkit.MessageEvent) agentkit.MessageEvent {
 	return ev
 }
 
-// RouteKind isolates accounts without interpreting Taskloom's decisions.
+func feedMCP(ctx context.Context, inner agentkit.Platform) ([]capacp.SessionMCPServer, error) {
+	provider, ok := inner.(capacp.SessionMCPProvider)
+	if !ok {
+		return nil, errors.New("Taskloom feed lacks session MCP")
+	}
+	return provider.SessionMCPServers(ctx)
+}
+func (f *OwnerFilter) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCPServer, error) {
+	return feedMCP(ctx, f.inner)
+}
+func (r *accountRoute) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCPServer, error) {
+	return feedMCP(ctx, r.inner)
+}
+
 const RouteKind = "agentdock/taskloom-route"
 
-type RouteConfig struct {
-	Prefix string `json:"prefix"`
-}
-type accountRoute struct {
-	inner  agentkit.Platform
-	prefix string
-}
+type accountRoute struct{ inner agentkit.Platform }
 
 func init() {
-	pluginkit.Register(RouteKind, func(c RouteConfig, d OwnersDeps) (agentkit.Platform, error) {
-		if c.Prefix == "" || d.Inner == nil {
+	pluginkit.Register(RouteKind, func(_ struct{}, d OwnersDeps) (agentkit.Platform, error) {
+		if d.Inner == nil {
 			return nil, errors.New("missing taskloom account route")
 		}
-		return &accountRoute{d.Inner, c.Prefix}, nil
+		return &accountRoute{d.Inner}, nil
 	})
 }
 func (r *accountRoute) PlatformID() string { return "taskloom" }
@@ -250,5 +256,5 @@ func (r *accountRoute) Receive(ctx context.Context) (agentkit.MessageEvent, erro
 	if !ok || target.ChannelID == "" {
 		return agentkit.MessageEvent{}, errors.New("missing taskloom task id")
 	}
-	return neutralWake(rctx.WithInboundRoute(ev, agentkit.SessionRouteInput{Platform: "taskloom", Instance: ev.Envelope.Route.Instance, ChannelID: r.prefix + target.ChannelID})), nil
+	return neutralWake(ev), nil
 }

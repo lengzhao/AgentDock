@@ -45,6 +45,9 @@ func (c *policyCommand) CommandExec(ctx context.Context, args string) (string, e
 		}
 		key += "-" + name
 	}
+	if intake == nil {
+		return "请指定 Taskloom 实例，例如 /taskloom policy @atlas", nil
+	}
 	if mode == "" || mode == "help" {
 		return "当前策略 " + intake.Policy() + "\n" + policyHelp, nil
 	}

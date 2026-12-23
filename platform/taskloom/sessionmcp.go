@@ -3,99 +3,141 @@ package taskloom
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
+	"sync"
 
 	capacp "github.com/lengzhao/agentkit/cap/acp"
+	capschedule "github.com/lengzhao/agentkit/cap/schedule"
 	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit"
 )
 
-// SessionMCPKind adds the Taskloom MCP server, with the Agent credential, to
-// every ACP session next to the servers AgentDock already provides. Agents do
-// not need their own MCP configuration (which safe mode may ignore anyway).
+// SessionMCPKind retains the existing graph identifier.
 const SessionMCPKind = "agentdock/taskloom-session-mcp"
 
 func init() { pluginkit.Register(SessionMCPKind, NewSessionMCP) }
 
 type Endpoint struct {
-	Instance string `json:"instance"`
-	URL      string `json:"url"`
-	Secret   string `json:"secret"`
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
 }
 type SessionMCPConfig struct {
-	Routes map[string]Endpoint `json:"routes"`
-	URL    string              `json:"url"`
-	Secret string              `json:"secret"`
+	Defaults map[string]Endpoint `json:"defaults"`
+	URL      string              `json:"url"`
+	Secret   string              `json:"secret"`
 }
-
+type OwnerCheck interface{ OwnerDM(context.Context) bool }
 type SessionMCPDeps struct {
-	Inner capacp.SessionMCPProvider `json:"inner,omitempty"`
+	Inner    capacp.SessionMCPProvider `json:"inner,omitempty"`
+	Platform capacp.SessionMCPProvider `json:"platform,omitempty"`
+	Owners   []OwnerCheck              `json:"owners,omitempty"`
+}
+type SessionMCP struct {
+	inner    capacp.SessionMCPProvider
+	platform capacp.SessionMCPProvider
+	owners   []OwnerCheck
+	defaults []capacp.SessionMCPServer
+	legacy   bool
+	personal sync.Map // ACP bridge ID -> owner identity, cleared on bridge retirement
 }
 
-// SessionMCP appends the Taskloom server and forwards the inner provider's
-// turn binding and release, which scheduled tools depend on.
-type SessionMCP struct {
-	inner  capacp.SessionMCPProvider
-	server capacp.SessionMCPServer
-	routes map[string]Endpoint
+type ownerIdentity struct{ platform, instance, user, chat string }
+
+func (s *SessionMCP) personalOwner(ctx context.Context) (ownerIdentity, bool) {
+	env := rctx.EnvelopeFromContext(ctx)
+	target, ok := rctx.DecodeSessionRoute(env.Route)
+	if !ok || env.Route.Platform == "taskloom" || capschedule.IsFireTurn(env.Metadata) {
+		return ownerIdentity{}, false
+	}
+	for _, owner := range s.owners {
+		if owner.OwnerDM(ctx) {
+			return ownerIdentity{env.Route.Platform, env.Route.Instance, env.Actor.UserID, target.ChannelID}, true
+		}
+	}
+	return ownerIdentity{}, false
 }
 
 func NewSessionMCP(cfg SessionMCPConfig, deps SessionMCPDeps) (capacp.SessionMCPProvider, error) {
-	if !strings.HasPrefix(cfg.URL, "http://") && !strings.HasPrefix(cfg.URL, "https://") {
-		return nil, errors.New("taskloom session MCP requires an http(s) url")
+	s := &SessionMCP{inner: deps.Inner, platform: deps.Platform, owners: deps.Owners}
+	if len(cfg.Defaults) == 0 && (cfg.URL != "" || cfg.Secret != "") {
+		s.legacy = true
+		cfg.Defaults = map[string]Endpoint{"taskloom": {URL: cfg.URL, Secret: cfg.Secret}}
 	}
-	if cfg.Secret == "" {
-		return nil, errors.New("taskloom session MCP requires the Agent credential")
+	names := make([]string, 0, len(cfg.Defaults))
+	for name := range cfg.Defaults {
+		names = append(names, name)
 	}
-	s := &SessionMCP{inner: deps.Inner, routes: cfg.Routes}
-	s.server = serverFor(Endpoint{URL: cfg.URL, Secret: cfg.Secret})
-	for prefix, endpoint := range cfg.Routes {
-		if endpoint.Instance == "" || endpoint.Secret == "" || prefix == "" || !(strings.HasPrefix(endpoint.URL, "http://") || strings.HasPrefix(endpoint.URL, "https://")) {
-			return nil, errors.New("invalid Taskloom session route")
+	sort.Strings(names)
+	for _, name := range names {
+		ep := cfg.Defaults[name]
+		if ep.Secret == "" || !(strings.HasPrefix(ep.URL, "http://") || strings.HasPrefix(ep.URL, "https://")) {
+			return nil, errors.New("invalid MCP endpoint")
 		}
+		s.defaults = append(s.defaults, capacp.SessionMCPServer{HTTP: &capacp.HTTPMCPServer{Name: name, URL: ep.URL, Type: "http", Headers: map[string]string{"Authorization": "Bearer " + ep.Secret}}})
 	}
 	return s, nil
 }
-
-func serverFor(cfg Endpoint) capacp.SessionMCPServer {
-	return capacp.SessionMCPServer{HTTP: &capacp.HTTPMCPServer{
-		Name: "taskloom", URL: cfg.URL, Type: "http",
-		Headers: map[string]string{"Authorization": "Bearer " + cfg.Secret},
-	}}
+func serverName(server capacp.SessionMCPServer) string {
+	switch {
+	case server.HTTP != nil:
+		return server.HTTP.Name
+	case server.Stdio != nil:
+		return server.Stdio.Name
+	case server.SSE != nil:
+		return server.SSE.Name
+	}
+	return ""
 }
-
 func (s *SessionMCP) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCPServer, error) {
+	env := rctx.EnvelopeFromContext(ctx)
+	task := env.Route.Platform == "taskloom"
 	var out []capacp.SessionMCPServer
-	if s.inner != nil {
-		servers, err := s.inner.SessionMCPServers(ctx)
+	seen := map[string]bool{}
+	for i, provider := range []capacp.SessionMCPProvider{s.inner, s.platform} {
+		if provider == nil {
+			continue
+		}
+		servers, err := provider.SessionMCPServers(ctx)
 		if err != nil {
 			return nil, err
 		}
-		for _, srv := range servers {
-			if srv.HTTP != nil && srv.HTTP.Name == "taskloom" || srv.SSE != nil && srv.SSE.Name == "taskloom" || srv.Stdio != nil && srv.Stdio.Name == "taskloom" {
-				return nil, errors.New("another session MCP server is already named taskloom")
+		for _, server := range servers {
+			name := serverName(server)
+			if name == "" || seen[name] || (i == 0 && name == "taskloom") {
+				return nil, errors.New("invalid or duplicate session MCP server")
+			}
+			seen[name] = true
+			out = append(out, server)
+		}
+	}
+	if task {
+		if !seen["taskloom"] {
+			return nil, errors.New("missing Taskloom platform MCP")
+		}
+		return out, nil
+	}
+	owner, personal := s.personalOwner(ctx)
+	if s.legacy || personal {
+		for _, server := range s.defaults {
+			if !seen[server.HTTP.Name] {
+				if id := capacp.SessionMCPBindingFromContext(ctx); id != "" && !s.legacy {
+					s.personal.Store(id, owner)
+				}
+				out = append(out, server)
 			}
 		}
-		out = append(out, servers...)
 	}
-	server := s.server
-	route := rctx.EnvelopeFromContext(ctx).Route
-	if len(s.routes) > 0 && route.Platform == "taskloom" {
-		target, ok := rctx.DecodeSessionRoute(route)
-		if !ok {
-			return nil, errors.New("missing Taskloom session route")
-		}
-		prefix, _, _ := strings.Cut(target.ChannelID, "-")
-		endpoint, ok := s.routes[prefix+"-"]
-		if !ok || endpoint.Instance != route.Instance {
-			return nil, errors.New("unknown Taskloom account scope")
-		}
-		server = serverFor(endpoint)
-	}
-	return append(out, server), nil
+	return out, nil
 }
 
 func (s *SessionMCP) BeginMCPTurn(ctx context.Context) (context.Context, func() error, error) {
+	// ACP reuses a live session without requesting its MCP servers again.
+	if previous, ok := s.personal.Load(capacp.SessionMCPBindingFromContext(ctx)); ok {
+		if current, allowed := s.personalOwner(ctx); !allowed || current != previous {
+			return ctx, nil, errors.New("personal MCP owner changed; start a new session")
+		}
+	}
 	if turn, ok := s.inner.(capacp.SessionMCPTurnProvider); ok {
 		return turn.BeginMCPTurn(ctx)
 	}
@@ -103,6 +145,7 @@ func (s *SessionMCP) BeginMCPTurn(ctx context.Context) (context.Context, func() 
 }
 
 func (s *SessionMCP) ReleaseMCPSession(ctx context.Context) {
+	s.personal.Delete(capacp.SessionMCPBindingFromContext(ctx))
 	if r, ok := s.inner.(capacp.SessionMCPReleaser); ok {
 		r.ReleaseMCPSession(ctx)
 	}

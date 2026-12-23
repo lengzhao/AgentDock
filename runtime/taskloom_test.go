@@ -6,16 +6,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lengzhao/AgentDock/access"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
 	"github.com/lengzhao/AgentDock/envslash"
 	"github.com/lengzhao/AgentDock/platform/taskloom"
 	"github.com/lengzhao/AgentDock/runtime"
 	"github.com/lengzhao/agentkit"
+	capacp "github.com/lengzhao/agentkit/cap/acp"
+	"github.com/lengzhao/agentkit/cap/ingress"
 	"github.com/lengzhao/agentkit/runtime/platform/multiplex"
 	"github.com/lengzhao/agentkit/runtime/rctx"
 	"github.com/lengzhao/pluginkit/build"
@@ -130,18 +135,8 @@ func TestNamedTaskloomConnections(t *testing.T) {
 		ctx := rctx.WithRoute(t.Context(), rctx.BuildSessionRoute(agentkit.SessionRouteInput{Platform: "taskloom", Instance: instance, ChannelID: prefix + "task123"}))
 		ctx = rctx.WithConversation(ctx, prefix+"task123")
 		defer m.ReleaseMCPSession(ctx)
-		servers, err := m.SessionMCPServers(ctx)
-		if name == "UNKNOWN" {
-			if err == nil {
-				t.Fatal("unknown scope used default")
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if servers[len(servers)-1].HTTP.Headers["Authorization"] != "Bearer "+name+"_SECRET" {
-			t.Fatal("wrong task credential")
+		if _, err := m.SessionMCPServers(ctx); err == nil {
+			t.Fatal("synthetic task route accepted without a feed delivery ID")
 		}
 	}
 	wrong := rctx.WithRoute(t.Context(), rctx.BuildSessionRoute(agentkit.SessionRouteInput{Platform: "taskloom", Instance: "taskloom", ChannelID: taskloom.SessionPrefix(extra.Settings["baseUrl"], "", "ATLAS_ID") + "task123"}))
@@ -168,10 +163,14 @@ func TestNamedTaskloomConnections(t *testing.T) {
 // Two servers can have identical tenant, Agent and task IDs.
 func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 	cfg := testConfig()
+	cfg.MCP = map[string]config.MCPServer{"taskloom": {URL: "https://chat.example/v1/mcp", Secret: "env:PERSONAL"}}
 	endpoints := map[string]string{}
 	for _, name := range []string{"", "atlas"} {
 		conn := withTaskloom().Platforms[1]
 		conn.Settings["instance"] = name
+		if name == "atlas" {
+			conn.Settings["policy"] = "server"
+		}
 		conn.Settings["tenant"] = "default"
 		key := conn.ConnectionKey()
 		token := "TOKEN" + name
@@ -227,7 +226,7 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for key, base := range endpoints {
-		feed, ok := build.GetByID[*taskloom.OwnerFilter](result, "platform."+key)
+		feed, ok := build.GetByID[agentkit.Platform](result, "platform."+key)
 		if !ok {
 			t.Fatal(key)
 		}
@@ -246,9 +245,111 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		count := 0
+		for _, srv := range servers {
+			if srv.HTTP != nil && srv.HTTP.Name == "taskloom" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatal("expected one Taskloom MCP")
+		}
 		httpServer := servers[len(servers)-1].HTTP
-		if httpServer.URL != base+"/mcp" || httpServer.Headers["Authorization"] != "Bearer TOKEN"+feed.IntakeName() {
+		if httpServer.URL != base+"/mcp" || httpServer.Headers["Authorization"] != "Bearer TOKEN"+strings.TrimPrefix(strings.TrimPrefix(key, "taskloom"), "-") {
 			t.Fatal("incorrect Taskloom endpoint", key)
+		}
+		wrong := "taskloom"
+		if key == wrong {
+			wrong = "taskloom-atlas"
+		}
+		other := rctx.WithRoute(turn, env.Route.WithInstance(wrong))
+		if _, err := m.SessionMCPServers(other); err == nil {
+			t.Fatal("cross-account route accepted")
+		}
+	}
+}
+
+func TestPersonalMCPWithAndWithoutNamedAgent(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		cfg := testConfig()
+		cfg.Scheduling.Disabled = true
+		cfg.Platforms[0].AppIDRef = "env:APP"
+		cfg.Platforms[0].AppSecretRef = "env:APP_SECRET"
+		cfg.MCP = map[string]config.MCPServer{"taskloom": {URL: "https://chat.example/v1/mcp", Secret: "env:PERSONAL"}}
+		if named {
+			conn := withTaskloom().Platforms[1]
+			conn.Settings["instance"] = "atlas"
+			cfg.UpsertPlatform(conn)
+		}
+		layout := runtime.Layout{Home: t.TempDir(), InstanceDir: t.TempDir(), StateDir: t.TempDir()}
+		res := credentials.NewResolver(credentials.NewMemoryStore(), func(k string) (string, bool) { return k, true })
+		_, result, err := runtime.Build(t.Context(), cfg, layout, res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named {
+			mux, ok := build.GetByID[*multiplex.Platform](result, "platform.multiplex")
+			if !ok {
+				t.Fatal("missing multiplex")
+			}
+			if err := mux.SetContributions(build.CollectInstances[agentkit.Platform](result)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, ok := build.GetByID[*envslash.Provider](result, "env.default")
+		if !ok {
+			t.Fatal("missing ingress")
+		}
+		m, ok := build.GetByID[*taskloom.SessionMCP](result, "session.taskloom-mcp")
+		if !ok {
+			t.Fatal("missing mcp")
+		}
+		store := access.NewStore(filepath.Join(layout.StateDir, "access.json"))
+		if _, err := store.Update(func(s *access.State) error { s.OwnerOpenID = "ou_owner"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			user, kind      string
+			scheduled, want bool
+		}{
+			{"ou_owner", "direct", false, true}, {"ou_owner", "direct", true, false}, {"ou_owner", "group", false, false}, {"other", "direct", false, false},
+		} {
+			if _, err := p.Evaluate(t.Context(), ingress.Input{Platform: "lark", Kind: ingress.Message, ChatID: "chat", UserID: tc.user, ConversationKind: tc.kind}); err != nil {
+				t.Fatal(err)
+			}
+			route := rctx.BuildSessionRoute(agentkit.SessionRouteInput{Platform: "lark", Instance: "lark", ChannelID: "chat"})
+			if named {
+				route = route.WithInstance("main")
+			}
+			env := agentkit.TurnEnvelope{Actor: agentkit.ActorRef{UserID: tc.user}, Route: route}
+			if tc.scheduled {
+				env.Metadata = map[string]any{"schedule": map[string]any{"fired": true, "jobId": "1"}}
+			}
+			ctx := rctx.ApplyEnvelopeToContext(t.Context(), env)
+			ctx = capacp.WithSessionMCPBinding(ctx, "chat-binding")
+			if tc.scheduled {
+				if _, _, err := m.BeginMCPTurn(ctx); err == nil {
+					t.Fatal("scheduled turn reused owner credential")
+				}
+				m.ReleaseMCPSession(ctx)
+			}
+			servers, err := m.SessionMCPServers(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want {
+				if len(servers) != 1 || servers[0].HTTP.Name != "taskloom" || servers[0].HTTP.Headers["Authorization"] != "Bearer PERSONAL" {
+					t.Fatalf("missing personal MCP named=%t", named)
+				}
+				if named {
+					msg, err := p.Commands()[1].CommandExec(ctx, "policy")
+					if err != nil || !strings.Contains(msg, "@atlas") {
+						t.Fatal(msg, err)
+					}
+				}
+			} else if len(servers) != 0 {
+				t.Fatalf("unexpected MCP for %+v", tc)
+			}
 		}
 	}
 }

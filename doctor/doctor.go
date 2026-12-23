@@ -15,6 +15,7 @@ import (
 	"github.com/lengzhao/AgentDock/agent"
 	"github.com/lengzhao/AgentDock/config"
 	"github.com/lengzhao/AgentDock/credentials"
+	"github.com/lengzhao/AgentDock/platform/taskloom"
 	"github.com/lengzhao/AgentDock/service"
 )
 
@@ -112,6 +113,22 @@ func Run(ctx context.Context, opt Options) Report {
 		// than of the install.
 		ephemeral := strings.HasPrefix(st.Backend, "memory")
 		if opt.Config != nil && st.Available && !ephemeral {
+			for name, server := range opt.Config.MCP {
+				check := Check{Name: "credentials/mcp." + name, Level: LevelOK, Detail: "readable"}
+				if value, err := credentials.NewResolver(opt.Store, os.LookupEnv).Resolve(ctx, server.Secret); err != nil || value == "" {
+					check.Level = LevelFail
+					check.Detail = "credential unavailable"
+				} else if name == config.TaskloomKind && strings.HasSuffix(server.URL, "/mcp") {
+					viewer, err := taskloom.Me(ctx, nil, strings.TrimSuffix(server.URL, "/mcp"), value)
+					if err != nil || viewer.Kind != "human" || viewer.Subject == "" {
+						check.Level = LevelFail
+						check.Detail = "could not verify personal Taskloom identity via /me"
+					} else {
+						check.Detail = "personal identity verified via /me"
+					}
+				}
+				rep.Checks = append(rep.Checks, check)
+			}
 			for _, connection := range opt.Config.Connections() {
 				for role, value := range connection.References() {
 					ref := struct{ name, value string }{connection.ConnectionKey() + "." + role, value}

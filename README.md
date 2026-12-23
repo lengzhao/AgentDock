@@ -112,8 +112,18 @@ The executable uses PluginKit `app.Main` with the original Cobra command tree as
 
 ### Multiple Taskloom connections
 
-Keep the existing unnamed Taskloom connection as the default. To add another
-server or Agent, run the following command and enter its credential when prompted.
+After chat setup, run `agentdock setup --taskloom-user-mcp --taskloom-url https://tasks.example.org/v1` and enter a personal credential. Setup checks the human identity via `/me` and stores a keyring reference. Alternatively, configure HTTP MCP defaults with Bearer credential references:
+
+```yaml
+mcp:
+  taskloom:
+    url: https://tasks.example.org/v1/mcp
+    secret: env:TASKLOOM_USER_KEY
+```
+
+All bound chat owners share these defaults in direct messages. Enable this only when those owners represent the same trusted user. Groups, other users and scheduled turns receive no personal defaults. Platform servers take precedence by name as complete endpoints. The name `agentdock` is reserved. Without explicit defaults, chat retains the unnamed Agent fallback.
+
+Named Taskloom connections work independently. To receive tasks, enter the Agent credential when prompted.
 
 ```sh
 agentdock setup --platform taskloom --taskloom-instance atlas \
@@ -125,10 +135,10 @@ a lowercase letter and contain only lowercase letters, digits and hyphens.
 Repeat the command with the same name to update that connection. The same
 server, tenant and Agent combination can be registered only once.
 
-Chat uses the default Taskloom MCP server. Each task uses the connection that
+Each task uses only the Taskloom MCP from the connection that
 received it, with separate credentials, approvals and recovery state. In an
 owner DM, use `/taskloom policy @atlas` to inspect its policy or
-`/taskloom policy @atlas ask` to change it. Omit `@atlas` for the default.
+`/taskloom policy @atlas ask` to change it. Omit `@atlas` only for an unnamed local policy. The switch to AgentKit's native account routes may start fresh sessions for existing tasks.
 
 ### Switching the Taskloom Agent
 

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,14 +36,15 @@ const EnvHome = "AGENTDOCK_HOME"
 
 // Config is the whole user configuration.
 type Config struct {
-	Scheduling  Scheduling `yaml:"schedule,omitempty"`
-	Platforms   []Platform `yaml:"platforms,omitempty"`
-	PrimaryKind string     `yaml:"primaryKind,omitempty"`
-	Version     int        `yaml:"version"`
-	InstallID   string     `yaml:"installId"`
-	Agents      []Agent    `yaml:"agents"`
-	Runtime     Runtime    `yaml:"runtime"`
-	Service     Service    `yaml:"service"`
+	MCP         map[string]MCPServer `yaml:"mcp,omitempty"`
+	Scheduling  Scheduling           `yaml:"schedule,omitempty"`
+	Platforms   []Platform           `yaml:"platforms,omitempty"`
+	PrimaryKind string               `yaml:"primaryKind,omitempty"`
+	Version     int                  `yaml:"version"`
+	InstallID   string               `yaml:"installId"`
+	Agents      []Agent              `yaml:"agents"`
+	Runtime     Runtime              `yaml:"runtime"`
+	Service     Service              `yaml:"service"`
 }
 
 // Scheduling configures the shared timer service. Disabled is explicit so older
@@ -345,9 +347,35 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// Validate checks structural rules. It deliberately does not reach out to the
-// credential store or the network; doctor does that.
+// MCPServer describes a private-chat HTTP MCP endpoint. Secret is a credential reference.
+type MCPServer struct {
+	URL    string `yaml:"url"`
+	Secret string `yaml:"secret"`
+}
+
+var mcpName = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
+
+func (server MCPServer) ValidateURL() error {
+	u, err := url.Parse(server.URL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("invalid MCP HTTP endpoint")
+	}
+	return nil
+}
+
+// Validate checks structural rules without accessing credentials or the network.
 func (c Config) Validate() error {
+	for name, server := range c.MCP {
+		if !mcpName.MatchString(name) || name == "agentdock" {
+			return errors.New("invalid MCP name (agentdock is reserved)")
+		}
+		if err := server.ValidateURL(); err != nil {
+			return err
+		}
+		if _, err := credentials.ParseRef(server.Secret); err != nil {
+			return fmt.Errorf("mcp.%s.secret requires a credential reference", name)
+		}
+	}
 	scheduling := c.ScheduleOptions()
 	if _, err := time.LoadLocation(scheduling.Timezone); err != nil {
 		return errors.New("schedule.timezone must be a valid IANA timezone")
@@ -374,11 +402,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("primaryKind %q is not configured", c.PrimaryKind)
 	}
 	seenPlatforms := map[string]bool{}
-	_, hasDefault := c.Connection(TaskloomKind)
 	for _, connection := range c.Platforms {
-		if connection.Kind == TaskloomKind && !hasDefault {
-			return errors.New("named Taskloom platforms require a default Taskloom connection")
-		}
 		if seenPlatforms[connection.ConnectionKey()] {
 			return fmt.Errorf("platforms contains duplicate platform %q", connection.ConnectionKey())
 		}

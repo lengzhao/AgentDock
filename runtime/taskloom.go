@@ -29,7 +29,7 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 		"config": Node{"baseUrl": base, "authorizationEnv": authorizationEnv(connection)},
 	}
 	if connection.TaskloomPolicy() == "server" {
-		graph[id] = Node{"use": taskloom.RouteKind, "config": Node{"prefix": taskloom.SessionPrefix(base, connection.Settings["tenant"], secrets.AppID)}, "deps": Node{"inner": id + ".feed"}}
+		graph[id] = Node{"use": taskloom.RouteKind, "deps": Node{"inner": id + ".feed"}}
 		return id
 	}
 	owners := make([]any, 0)
@@ -44,34 +44,50 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	return id
 }
 
-// attachTaskloomMCP gives every ACP agent the Taskloom MCP server with the
-// Agent credential, wrapping whatever session MCP provider it already has
-// (the schedule tools). Chat and task sessions alike can then use Taskloom.
+// Personal defaults never replace a task feed. The unnamed Agent remains
+// the chat fallback only in installations without explicit MCP defaults.
 func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any) error {
-	connection, ok := cfg.Connection(config.TaskloomKind)
-	if !ok {
-		return nil
+	defaults := Node{}
+	for name, srv := range cfg.MCP {
+		secret := secrets.MCP[name]
+		if secret == "" {
+			return errors.New("missing MCP credential")
+		}
+		defaults[name] = Node{"url": srv.URL, "secret": secret}
 	}
-	node := Node{
-		"use": taskloom.SessionMCPKind,
-		"config": Node{
-			"url":    connection.Settings["baseUrl"] + "/mcp",
-			"secret": secrets.Platforms[config.TaskloomKind].AppSecret,
-		},
+	settings := Node{"defaults": defaults}
+	if p, ok := cfg.Connection(config.TaskloomKind); ok && len(defaults) == 0 {
+		settings["url"] = p.Settings["baseUrl"] + "/mcp"
+		settings["secret"] = secrets.Platforms[config.TaskloomKind].AppSecret
 	}
-	routes := Node{}
-	for _, p := range cfg.Connections() {
+	seen := map[string]bool{}
+	var owners []any
+	for i, p := range cfg.Connections() {
 		if p.Kind != config.TaskloomKind {
+			id := "env.default"
+			if i != 0 {
+				id = "env." + p.Kind
+			}
+			owners = append(owners, id)
 			continue
 		}
-		s := secrets.Platforms[p.ConnectionKey()]
-		prefix := taskloom.SessionPrefix(p.Settings["baseUrl"], p.Settings["tenant"], s.AppID)
-		if _, exists := routes[prefix]; exists {
+		key := taskloom.SessionPrefix(p.Settings["baseUrl"], p.Settings["tenant"], secrets.Platforms[p.ConnectionKey()].AppID)
+		if seen[key] {
 			return errors.New("duplicate Taskloom account")
 		}
-		routes[prefix] = Node{"instance": p.ConnectionKey(), "url": p.Settings["baseUrl"] + "/mcp", "secret": s.AppSecret}
+		seen[key] = true
 	}
-	node["config"].(Node)["routes"] = routes
+	if len(seen) == 0 && len(defaults) == 0 {
+		return nil
+	}
+	deps := Node{}
+	if len(defaults) > 0 {
+		deps["owners"] = owners
+	}
+	if graph["platform.multiplex"] != nil {
+		deps["platform"] = "platform.multiplex"
+	}
+	node := Node{"use": taskloom.SessionMCPKind, "config": settings, "deps": deps}
 	var inner any
 	for _, entry := range graph["loop.default"].(Node)["deps"].(Node)["agents"].([]any) {
 		deps := entry.(Node)["deps"].(Node)
@@ -81,7 +97,7 @@ func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any)
 		deps["sessionMcp"] = "session.taskloom-mcp"
 	}
 	if inner != nil {
-		node["deps"] = Node{"inner": inner}
+		deps["inner"] = inner
 	}
 	graph["session.taskloom-mcp"] = node
 	return nil

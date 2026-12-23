@@ -73,13 +73,29 @@ func TestTaskloomOwnersParsing(t *testing.T) {
 	}
 }
 
+func TestPersonalMCPValidation(t *testing.T) {
+	for _, tc := range []struct{ name, url, ref string }{
+		{"taskloom", "https://example.org/mcp", "literal"},
+		{"agentdock", "https://example.org/mcp", "env:KEY"},
+		{"taskloom", "https://example.org/mcp?token=literal", "env:KEY"},
+		{"taskloom", "https://me:literal@example.org/mcp", "env:KEY"},
+		{"taskloom", "file:///mcp", "env:KEY"},
+	} {
+		cfg := validConfig()
+		cfg.MCP = map[string]MCPServer{tc.name: {URL: tc.url, Secret: tc.ref}}
+		if err := cfg.Validate(); err == nil || strings.Contains(err.Error(), "literal") {
+			t.Fatal("invalid MCP accepted or secret echoed")
+		}
+	}
+}
+
 func TestNamedTaskloomValidation(t *testing.T) {
 	cfg := validConfig()
 	named := taskloomConnection()
 	named.Settings["instance"] = "atlas"
 	cfg.UpsertPlatform(named)
-	if cfg.Validate() == nil {
-		t.Fatal("named connection without default")
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
 	}
 	cfg.UpsertPlatform(taskloomConnection())
 	if err := cfg.Validate(); err != nil {

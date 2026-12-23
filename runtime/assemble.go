@@ -47,6 +47,7 @@ type Layout struct {
 // Secrets holds the resolved credential values for one run. They are kept in
 // memory only and handed to AgentKit as graph values, never written to disk.
 type Secrets struct {
+	MCP       map[string]string
 	AppID     string
 	AppSecret string
 	AgentEnv  map[string]map[string]string
@@ -270,6 +271,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			}
 			single := cfg.AsSinglePlatform(connection.Kind)
 			single.Scheduling.Disabled = true
+			single.MCP = nil
 			scoped := layout
 			scoped.StateDir = filepath.Join(layout.StateDir, "platforms", connection.Kind)
 			resolved := secrets.Platforms[connection.Kind]
@@ -307,12 +309,12 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			if index > 0 {
 				commandID, envID = "commands."+connection.Kind, "env."+connection.Kind
 			}
+			deps := graph[envID].(Node)["deps"].(Node)
 			if base, ok := graph["platform.taskloom"]; ok && base.(Node)["use"] == taskloom.OwnersKind {
-				deps := graph[envID].(Node)["deps"].(Node)
 				deps["intake"] = "platform.taskloom"
-				if len(namedIntakes) > 0 {
-					deps["namedIntakes"] = namedIntakes
-				}
+			}
+			if len(namedIntakes) > 0 {
+				deps["namedIntakes"] = namedIntakes
 			}
 			node := graph[commandID].(Node)
 			node["use"] = scopedCommandsKind
@@ -360,6 +362,14 @@ func BuildWithOverrides(ctx context.Context, cfg config.Config, layout Layout, r
 	}
 	resolved := resolvedPlatforms[cfg.PrimaryKind]
 	resolved.Platforms = resolvedPlatforms
+	resolved.MCP = map[string]string{}
+	for name, server := range cfg.MCP {
+		value, err := res.Resolve(ctx, server.Secret)
+		if err != nil || value == "" {
+			return nil, nil, fmt.Errorf("cannot resolve mcp.%s.secret", name)
+		}
+		resolved.MCP[name] = value
+	}
 	agentEnv, err := ResolveAgentEnvironment(ctx, cfg, res)
 	if err != nil {
 		return nil, nil, err
