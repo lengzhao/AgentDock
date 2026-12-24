@@ -77,6 +77,7 @@ func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any)
 			owners = append(owners, id)
 			continue
 		}
+
 		key := taskloom.SessionPrefix(p.Settings["baseUrl"], p.Settings["tenant"], secrets.Platforms[p.ConnectionKey()].AppID)
 		if seen[key] {
 			return errors.New("duplicate Taskloom account")
@@ -87,6 +88,9 @@ func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any)
 		return nil
 	}
 	deps := Node{}
+	if len(seen) > 0 {
+		deps["workspace"] = "workspace.default"
+	}
 	if len(defaults) > 0 {
 		deps["owners"] = owners
 	}
@@ -107,4 +111,25 @@ func attachTaskloomMCP(cfg config.Config, secrets Secrets, graph map[string]any)
 	}
 	graph["session.taskloom-mcp"] = node
 	return nil
+}
+
+func attachTaskloomProfile(graph map[string]any, cfg config.Config, c config.Platform, secret Secrets, id string) Node {
+	account := Node{"key": c.ConnectionKey(), "base": c.Settings["baseUrl"], "tenant": c.Settings["tenant"], "subject": secret.AppID}
+	graph[id].(Node)["deps"].(Node)["workspace"] = "workspace.default"
+	graph[id+".feed"].(Node)["config"].(Node)["profileMetadataKey"] = taskloom.ProfileMetadataKey
+	// Only a strict, pinned executor can opt out of inline initialization.
+	if a, ok := cfg.Agent(c.Settings["agentId"]); ok && nativeRoleFiles(a.Command) {
+		account["nativeAgent"] = a.ID
+	}
+	return account
+}
+func nativeRoleFiles(argv []string) bool {
+	if len(argv) != 3 || argv[0] != "npx" || argv[1] != "-y" {
+		return false
+	}
+	switch argv[2] {
+	case "@agentclientprotocol/claude-agent-acp@0.101.0", "@agentclientprotocol/claude-agent-acp@0.91.0", "@agentclientprotocol/codex-acp@2.18.0":
+		return true
+	}
+	return false
 }

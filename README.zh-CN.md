@@ -139,6 +139,18 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 
 任务会话只使用接收该任务的连接提供的 Taskloom MCP，路由失败时不会回退到个人凭证。各连接分别保存凭据、审批记录和恢复状态。升级后使用 AgentKit 原生账号路由，旧任务可能开启新会话。在主人私聊中，发送 `/taskloom policy @atlas` 查看指定实例的本地策略，发送 `/taskloom policy @atlas ask` 修改策略。只有配置了无名本地策略连接时才可省略实例名。
 
+### Taskloom Agent 工作目录
+
+主服务的任务会话使用 `~/.agentdock/taskloom/agents/<Subject>/`，同一服务和租户下的多个 Agent 各有自己的根目录。其他服务或租户使用 `~/.agentdock/taskloom/services/<服务与租户摘要>/agents/<Subject>/`。自定义 AgentDock Home 时，以上路径随之改变。
+
+首次准备工作区时，优先选取无名连接所属的服务和租户作为主服务，否则使用第一个配置的 Taskloom 连接。其标识保存在 `taskloom/.primary`。不要手工删除或编辑该文件。连接改名、调整顺序或切换引擎不会重新分配目录。更换服务 URL 或租户会使用不同的工作区。旧工作目录不会自动迁移。
+
+Taskloom Feed 复用已认证的账号资料，缓存 30 秒，过期后在下次唤醒刷新。通过配置项 `profileMetadataKey` 临时传递角色资料。AgentDock 接单后消费并移除该字段，只用 `workspaceMode: fixed` 和 `workspaceAccount` 选择本地已校验的目录。消息中的路径不会用作 cwd。执行前将角色和工作目录规范同步到 `AGENTS.md`、`CLAUDE.md`，本地修改会被覆盖。角色清空后保留工作目录规范。已有会话不会因角色更新强制重建，是否重新读取文件由引擎决定。
+
+明确绑定执行器且使用已验证的固定版本命令（`npx -y @agentclientprotocol/claude-agent-acp@0.101.0`、Claude ACP 0.91.0 或 Codex ACP 2.18.0 的同形式命令）时，角色由指令文件加载。其余场景保留新会话的文本角色说明，包括未锁定版本的命令。任务目标和动态仍通过 Taskloom 消息传递。
+
+同一 Agent 的任务各有独立会话，共享根目录。工作规范要求 Agent 在 `work/` 下自行管理任务目录，为并行修改使用独立 Git worktree。`memory/`、`skills/` 由 Agent 自行维护。工作目录不限制进程访问其他路径，也不会强制隔离同一 Agent 的并发写入。
+
 ## Taskloom 接单策略
 
 配置 Taskloom 后，在已绑定主人的私聊中发 `/taskloom policy` 查看当前设置。修改会写入 Taskloom 连接的 `settings.policy`，从下一次唤醒起生效。不会中止已运行的任务，也不会自动撤回已发出的提问。

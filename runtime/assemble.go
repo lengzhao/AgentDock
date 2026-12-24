@@ -274,7 +274,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 	graph["runner.default"].(Node)["deps"].(Node)["init"] = []any{"env.default"}
 
 	if extras := cfg.AdditionalPlatforms(); len(extras) > 0 {
-		var namedIntakes []any
+		var namedIntakes, profiles []any
 		platformIDs := []any{"platform.main"}
 		initializers := []any{"env.default"}
 		for _, connection := range extras {
@@ -282,6 +282,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 				key := connection.ConnectionKey()
 				id := attachTaskloom(graph, connection, secrets.Platforms[key])
 				platformIDs = append(platformIDs, id)
+				profiles = append(profiles, attachTaskloomProfile(graph, cfg, connection, secrets.Platforms[key], id))
 				dir := connection.TaskloomStateDir(layout.StateDir)
 				if connection.TaskloomPolicy() != "server" && key != config.TaskloomKind {
 					namedIntakes = append(namedIntakes, id)
@@ -319,6 +320,10 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 			}
 			platformIDs = append(platformIDs, ids["platform.main"])
 			initializers = append(initializers, ids["env.default"])
+		}
+		if len(profiles) > 0 {
+			graph["workspace.base"] = graph["workspace.default"]
+			graph["workspace.default"] = Node{"use": taskloom.WorkspaceKind, "config": Node{"home": layout.Home, "accounts": profiles}, "deps": Node{"base": "workspace.base"}}
 		}
 		graph["platform.multiplex"] = Node{"use": "platform/multiplex", "deps": Node{"platforms": platformIDs}}
 		rootDeps := graph["runner.default"].(Node)["deps"].(Node)

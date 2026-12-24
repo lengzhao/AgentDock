@@ -22,8 +22,10 @@ import (
 	"github.com/lengzhao/agentkit"
 	capacp "github.com/lengzhao/agentkit/cap/acp"
 	"github.com/lengzhao/agentkit/cap/ingress"
+	"github.com/lengzhao/agentkit/cap/workspace"
 	"github.com/lengzhao/agentkit/runtime/platform/multiplex"
 	"github.com/lengzhao/agentkit/runtime/rctx"
+	"github.com/lengzhao/agentkit/runtime/session/sessctx"
 	"github.com/lengzhao/pluginkit/build"
 )
 
@@ -183,13 +185,13 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 			}
 			switch r.URL.Path {
 			case "/v1/me":
-				fmt.Fprint(w, `{"Tenant":"default","Subject":"bot","Kind":"agent"}`)
+				fmt.Fprintf(w, `{"Tenant":"default","Subject":"bot","Kind":"agent","Prompt":"role-from-%s"}`, key)
 			case "/v1/changes":
 				fmt.Fprint(w, `{"Cursor":"0","Changes":[]}`)
 			case "/v1/tasks":
-				fmt.Fprint(w, `[{"Task":{"ID":"A","Title":"same","Owner":"admin"},"NextActor":"assignee","ForMe":true}]`)
-			case "/v1/tasks/A":
-				fmt.Fprint(w, `{"Task":{"ID":"A","Title":"same"},"Commits":[{"Sequence":1,"Kind":"create","Author":"admin"}]}`)
+				fmt.Fprint(w, `[{"Task":{"ID":"A","Title":"same","Owner":"admin"},"NextActor":"assignee","ForMe":true},{"Task":{"ID":"B","Title":"same","Owner":"admin"},"NextActor":"assignee","ForMe":true}]`)
+			case "/v1/tasks/A", "/v1/tasks/B":
+				fmt.Fprintf(w, `{"Task":{"ID":"%s","Title":"same"},"Commits":[{"Sequence":1,"Kind":"create","Author":"admin"}]}`, filepath.Base(r.URL.Path))
 			default:
 				http.NotFound(w, r)
 			}
@@ -210,7 +212,8 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: t.TempDir(), InstanceDir: t.TempDir(), StateDir: t.TempDir()}, res)
+	home := t.TempDir()
+	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: home, InstanceDir: t.TempDir(), StateDir: t.TempDir()}, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +227,10 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 	}
 	if err := mux.SetContributions(build.CollectInstances[agentkit.Platform](result)); err != nil {
 		t.Fatal(err)
+	}
+	ws, ok := build.GetByID[workspace.Service](result, "workspace.default")
+	if !ok {
+		t.Fatal("no workspace")
 	}
 	seen := map[string]bool{}
 	for key, base := range endpoints {
@@ -240,8 +247,59 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 			t.Fatal("incorrect session", key, env.Conversation, env.Route.Instance)
 		}
 		seen[env.Conversation] = true
-		turn := rctx.WithConversation(rctx.WithRoute(ctx, env.Route), env.Conversation)
+		turn := rctx.ApplyEnvelopeToContext(ctx, env)
 		defer m.ReleaseMCPSession(turn)
+		second, err := feed.Receive(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherTask := rctx.ResolveEnvelope(second, rctx.RoutePolicy{})
+		if otherTask.Conversation == env.Conversation {
+			t.Fatal("shared task session")
+		}
+		otherTurn := rctx.ApplyEnvelopeToContext(ctx, otherTask)
+		predicted, err := sessctx.Resolve(turn, nil, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, leaked := env.Metadata[taskloom.ProfileMetadataKey]; leaked || env.Metadata["workspaceMode"] != "fixed" {
+			t.Fatal("invalid workspace metadata")
+		}
+		dir := predicted.Cwd
+		if key == "taskloom" && dir != filepath.Join(home, "taskloom", "agents", "bot") {
+			t.Fatal(dir)
+		}
+		if key != "taskloom" && !strings.HasPrefix(dir, filepath.Join(home, "taskloom", "services")+"/") {
+			t.Fatal(dir)
+		}
+		var wg sync.WaitGroup
+		for _, session := range []context.Context{turn, otherTurn} {
+			wg.Go(func() {
+				prepared, err := sessctx.Prepare(session, nil, ws)
+				if err != nil || workspace.WorkingDirectory(prepared) != dir {
+					t.Errorf("concurrent prepare: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		prepared, err := sessctx.Prepare(turn, nil, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := workspace.WorkingDirectory(prepared); got != dir {
+			t.Fatalf("got %q want %q", got, dir)
+		}
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || !strings.HasPrefix(string(data), "role-from-"+key+"\n") {
+				t.Fatalf("%s %q %v", name, data, err)
+			}
+		}
+		instructions, err := m.SessionInstructions(prepared)
+		if err != nil || !strings.Contains(instructions, "work/") || !strings.Contains(instructions, "role-from-"+key) || !strings.Contains(instructions, "same") {
+			t.Fatalf("instructions %q %v", instructions, err)
+		}
 		servers, err := m.SessionMCPServers(turn)
 		if err != nil {
 			t.Fatal(err)
@@ -264,6 +322,9 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 			wrong = "taskloom-atlas"
 		}
 		other := rctx.WithRoute(turn, env.Route.WithInstance(wrong))
+		if _, err := sessctx.Prepare(other, nil, ws); err == nil {
+			t.Fatal("cross-account workspace accepted")
+		}
 		if _, err := m.SessionMCPServers(other); err == nil {
 			t.Fatal("cross-account route accepted")
 		}
@@ -397,6 +458,7 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 	cfg.Taskloom = &config.TaskloomAccount{BaseURL: srv.URL + "/v1", Credential: "env:PERSONAL"}
 	cfg.Agents = append(cfg.Agents, config.Agent{ID: "fast", Extends: "codex", Model: "small", Effort: "low"})
 	cfg.Scheduling.Disabled = true
+	cfg.Agents[0].Command = []string{"npx", "-y", "@agentclientprotocol/claude-agent-acp@0.101.0"}
 	bindings := map[string]string{"atlas": "claude", "forge": "fast"}
 	for name, target := range bindings {
 		cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"subject": name, "instance": name, "agentId": target, "tenant": "t"}})
@@ -405,7 +467,8 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	res := credentials.NewResolver(credentials.NewMemoryStore(), func(k string) (string, bool) { return k, true })
-	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: t.TempDir(), StateDir: t.TempDir(), InstanceDir: t.TempDir()}, res)
+	home := t.TempDir()
+	_, result, err := runtime.Build(ctx, cfg, runtime.Layout{Home: home, StateDir: t.TempDir(), InstanceDir: t.TempDir()}, res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,8 +507,18 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 		if err != nil || string(event.Envelope.AgentID) != target {
 			t.Fatal(name, event.Envelope.AgentID, err)
 		}
-		instructions, err := m.SessionInstructions(rctx.WithRoute(ctx, event.Envelope.Route))
-		if err != nil || !strings.Contains(instructions, "role-"+name) || strings.Contains(event.Message.Content[0].Text, "role-") {
+		ws, _ := build.GetByID[workspace.Service](result, "workspace.default")
+		prepared, err := sessctx.Prepare(rctx.ApplyEnvelopeToContext(ctx, event.Envelope), nil, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := workspace.WorkingDirectory(prepared)
+		data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+		if err != nil || dir != filepath.Join(home, "taskloom", "agents", name) || !strings.HasPrefix(string(data), "role-"+name+"\n") {
+			t.Fatalf("bad role directory %s: %v", dir, err)
+		}
+		instructions, err := m.SessionInstructions(prepared)
+		if err != nil || strings.Contains(instructions, "role-") != (name == "forge") || !strings.Contains(instructions, "test") || strings.Contains(event.Message.Content[0].Text, "role-") {
 			t.Fatal(name, instructions, err)
 		}
 		servers, err := m.SessionMCPServers(rctx.WithRoute(ctx, event.Envelope.Route))
