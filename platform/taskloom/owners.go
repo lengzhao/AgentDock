@@ -40,6 +40,7 @@ type OwnersConfig struct {
 type AuthorizationSource interface{ Authorization() (string, error) }
 
 type OwnersDeps struct {
+	Workspace     *agentWorkspace     `json:"workspace,omitempty"`
 	Authorization AuthorizationSource `json:"authorization,omitempty"`
 	Inner         agentkit.Platform   `json:"inner"`
 }
@@ -47,6 +48,7 @@ type OwnersDeps struct {
 // OwnerFilter checks the current owner and delegation on every wake
 // with the Agent's own credential, so it sees only what the Agent sees.
 type OwnerFilter struct {
+	workspace     *agentWorkspace
 	instance      string
 	sessionPrefix string
 	inner         agentkit.Platform
@@ -88,7 +90,7 @@ func NewOwnerFilter(cfg OwnersConfig, deps OwnersDeps) (agentkit.Platform, error
 	if !config.ValidPolicy(cfg.Policy) {
 		return nil, errors.New("invalid intake policy")
 	}
-	f := &OwnerFilter{
+	f := &OwnerFilter{workspace: deps.Workspace,
 		instance:      cfg.Instance,
 		sessionPrefix: SessionPrefix(cfg.BaseURL, cfg.Tenant, cfg.Account),
 		inner:         deps.Inner,
@@ -174,7 +176,13 @@ func (f *OwnerFilter) Receive(ctx context.Context) (agentkit.MessageEvent, error
 			}
 		}
 		// Preserve AgentKit’s account-bound delivery ID for MCP and recovery.
-		return neutralWake(ev), nil
+		ready, err := f.workspace.prepareWake(ev)
+		if err != nil {
+			slog.Warn("Taskloom workspace unavailable", "err", err)
+			finish(true)
+			continue
+		}
+		return ready, nil
 	}
 }
 
@@ -233,14 +241,17 @@ func (r *accountRoute) SessionMCPServers(ctx context.Context) ([]capacp.SessionM
 
 const RouteKind = "agentdock/taskloom-route"
 
-type accountRoute struct{ inner agentkit.Platform }
+type accountRoute struct {
+	inner     agentkit.Platform
+	workspace *agentWorkspace
+}
 
 func init() {
 	pluginkit.Register(RouteKind, func(_ struct{}, d OwnersDeps) (agentkit.Platform, error) {
 		if d.Inner == nil {
 			return nil, errors.New("missing taskloom account route")
 		}
-		return &accountRoute{d.Inner}, nil
+		return &accountRoute{inner: d.Inner, workspace: d.Workspace}, nil
 	})
 }
 func (r *accountRoute) PlatformID() string { return "taskloom" }
@@ -253,15 +264,24 @@ func (r *accountRoute) Send(ctx context.Context, out agentkit.OutboundEvent) err
 	return r.inner.Send(ctx, out)
 }
 func (r *accountRoute) Receive(ctx context.Context) (agentkit.MessageEvent, error) {
-	ev, err := r.inner.Receive(ctx)
-	if err != nil {
-		return ev, err
+	for {
+		ev, err := r.inner.Receive(ctx)
+		if err != nil {
+			return ev, err
+		}
+		target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
+		if !ok || target.ChannelID == "" {
+			return agentkit.MessageEvent{}, errors.New("missing taskloom task id")
+		}
+		ready, err := r.workspace.prepareWake(ev)
+		if err == nil {
+			return ready, nil
+		}
+		slog.Warn("Taskloom workspace unavailable", "err", err)
+		if err := r.inner.Send(ctx, agentkit.OutboundEvent{Type: "error", Route: ev.Envelope.Route, Data: []byte(`{"error":"workspace initialization failed"}`)}); err != nil {
+			return agentkit.MessageEvent{}, err
+		}
 	}
-	target, ok := rctx.DecodeSessionRoute(ev.Envelope.Route)
-	if !ok || target.ChannelID == "" {
-		return agentkit.MessageEvent{}, errors.New("missing taskloom task id")
-	}
-	return neutralWake(ev), nil
 }
 
 func feedInstructions(ctx context.Context, inner agentkit.Platform) (string, error) {

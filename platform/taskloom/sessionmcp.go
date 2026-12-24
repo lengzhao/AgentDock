@@ -29,17 +29,19 @@ type SessionMCPConfig struct {
 }
 type OwnerCheck interface{ OwnerDM(context.Context) bool }
 type SessionMCPDeps struct {
-	Inner    capacp.SessionMCPProvider `json:"inner,omitempty"`
-	Platform capacp.SessionMCPProvider `json:"platform,omitempty"`
-	Owners   []OwnerCheck              `json:"owners,omitempty"`
+	Workspace *agentWorkspace           `json:"workspace,omitempty"`
+	Inner     capacp.SessionMCPProvider `json:"inner,omitempty"`
+	Platform  capacp.SessionMCPProvider `json:"platform,omitempty"`
+	Owners    []OwnerCheck              `json:"owners,omitempty"`
 }
 type SessionMCP struct {
-	inner    capacp.SessionMCPProvider
-	platform capacp.SessionMCPProvider
-	owners   []OwnerCheck
-	defaults []capacp.SessionMCPServer
-	legacy   bool
-	personal sync.Map // ACP bridge ID -> owner identity, cleared on bridge retirement
+	workspace *agentWorkspace
+	inner     capacp.SessionMCPProvider
+	platform  capacp.SessionMCPProvider
+	owners    []OwnerCheck
+	defaults  []capacp.SessionMCPServer
+	legacy    bool
+	personal  sync.Map // ACP bridge ID -> owner identity, cleared on bridge retirement
 }
 
 type ownerIdentity struct{ platform, instance, user, chat string }
@@ -60,6 +62,7 @@ func (s *SessionMCP) personalOwner(ctx context.Context) (ownerIdentity, bool) {
 
 func NewSessionMCP(cfg SessionMCPConfig, deps SessionMCPDeps) (capacp.SessionMCPProvider, error) {
 	s := &SessionMCP{inner: deps.Inner, platform: deps.Platform, owners: deps.Owners}
+	s.workspace = deps.Workspace
 	if len(cfg.Defaults) == 0 && (cfg.URL != "" || cfg.Secret != "") {
 		s.legacy = true
 		cfg.Defaults = map[string]Endpoint{"taskloom": {URL: cfg.URL, Secret: cfg.Secret}}
@@ -159,5 +162,21 @@ func (s *SessionMCP) SessionInstructions(ctx context.Context) (string, error) {
 	if !ok {
 		return "", errors.New("missing Taskloom session initializer")
 	}
-	return provider.SessionInstructions(ctx)
+	instructions, err := provider.SessionInstructions(ctx)
+	if err != nil || s.workspace == nil {
+		return instructions, err
+	}
+	a, err := s.workspace.account(ctx)
+	if err != nil {
+		return "", err
+	}
+	if a.NativeAgent != "" && a.NativeAgent == string(rctx.AgentIDFromContext(ctx)) {
+		return instructions, nil
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.dir == "" {
+		return "", errors.New("missing Taskloom role")
+	}
+	return "[Taskloom Agent 角色说明]\n" + roleText(a.prompt) + "\n" + instructions, nil
 }
