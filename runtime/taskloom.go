@@ -26,7 +26,7 @@ func attachTaskloom(graph map[string]any, connection config.Platform, secrets Se
 	id := "platform." + connection.ConnectionKey()
 	graph[id+".feed"] = Node{
 		"use":    "platform/taskloom",
-		"config": Node{"baseUrl": base, "authorizationEnv": authorizationEnv(connection), "agentId": connection.Settings["agentId"]},
+		"config": Node{"acpInitialization": true, "baseUrl": base, "authorizationEnv": authorizationEnv(connection), "agentId": connection.Settings["agentId"]},
 	}
 	if connection.DynamicTaskloom() {
 		graph[id+".feed"].(Node)["use"] = taskloom.DynamicKind

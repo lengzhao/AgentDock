@@ -150,3 +150,14 @@ func (s *SessionMCP) ReleaseMCPSession(ctx context.Context) {
 		r.ReleaseMCPSession(ctx)
 	}
 }
+
+func (s *SessionMCP) SessionInstructions(ctx context.Context) (string, error) {
+	if rctx.RouteRefFromContext(ctx).Platform != "taskloom" {
+		return "", nil
+	}
+	provider, ok := s.platform.(capacp.SessionInitializer)
+	if !ok {
+		return "", errors.New("missing Taskloom session initializer")
+	}
+	return provider.SessionInstructions(ctx)
+}

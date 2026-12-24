@@ -379,7 +379,7 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/me":
-			fmt.Fprintf(w, `{"Kind":"agent","Subject":%q,"Tenant":"t"}`, strings.TrimPrefix(auth, "Bearer key-"))
+			fmt.Fprintf(w, `{"Kind":"agent","Subject":%q,"Tenant":"t","Prompt":%q}`, strings.TrimPrefix(auth, "Bearer key-"), "role-"+strings.TrimPrefix(auth, "Bearer key-"))
 		case "/v1/tasks":
 			fmt.Fprint(w, `[{"Task":{"ID":"A","Owner":"admin","Title":"test"},"NextActor":"assignee","ForMe":true}]`)
 		case "/v1/tasks/A":
@@ -443,6 +443,10 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 		event, err := feed.Receive(ctx)
 		if err != nil || string(event.Envelope.AgentID) != target {
 			t.Fatal(name, event.Envelope.AgentID, err)
+		}
+		instructions, err := m.SessionInstructions(rctx.WithRoute(ctx, event.Envelope.Route))
+		if err != nil || !strings.Contains(instructions, "role-"+name) || strings.Contains(event.Message.Content[0].Text, "role-") {
+			t.Fatal(name, instructions, err)
 		}
 		servers, err := m.SessionMCPServers(rctx.WithRoute(ctx, event.Envelope.Route))
 		if err != nil || len(servers) != 1 || servers[0].HTTP.Headers["Authorization"] != "Bearer key-"+name {
