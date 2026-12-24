@@ -263,3 +263,17 @@ func (r *accountRoute) Receive(ctx context.Context) (agentkit.MessageEvent, erro
 	}
 	return neutralWake(ev), nil
 }
+
+func feedInstructions(ctx context.Context, inner agentkit.Platform) (string, error) {
+	p, ok := inner.(capacp.SessionInitializer)
+	if !ok {
+		return "", errors.New("missing Taskloom feed initializer")
+	}
+	return p.SessionInstructions(ctx)
+}
+func (f *OwnerFilter) SessionInstructions(ctx context.Context) (string, error) {
+	return feedInstructions(ctx, f.inner)
+}
+func (r *accountRoute) SessionInstructions(ctx context.Context) (string, error) {
+	return feedInstructions(ctx, r.inner)
+}
