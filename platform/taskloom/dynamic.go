@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/lengzhao/agentkit"
@@ -26,31 +27,39 @@ func init() {
 }
 
 // DynamicFeed publishes a single verified identity to the feed, intake and MCP.
-// Only the runner calls Serve. Closing ready publishes the immutable fields.
+// Serve owns lease replacement. The feed, cursor and active turns are
+// independent of the credential lifetime.
 type DynamicFeed struct {
 	common.InstanceIdentity
 	cfg   feed.Config
 	ready chan struct{}
 	inner agentkit.Platform
-	auth  string
+	lease atomic.Pointer[Lease]
 }
 
 func (f *DynamicFeed) PlatformID() string { return "taskloom" }
 
 func (f *DynamicFeed) Serve(ctx context.Context, account *Account, subject, tenant string) {
+	publish := func(l Lease) { f.lease.Store(&l) }
+	defer f.lease.Store(nil)
 	for ctx.Err() == nil {
 		l, err := account.Open(ctx, subject, tenant)
 		if err == nil {
-			auth := "Bearer " + l.Secret
-			inner, e := feed.NewWithAuthorization(f.cfg, auth)
-			if e != nil {
-				slog.Error("Taskloom feed configuration failed", "subject", subject, "error", e)
-				return
+			publish(l)
+			if f.inner == nil {
+				inner, e := feed.NewWithAuthorizationSource(f.cfg, f.Authorization)
+				if e != nil {
+					slog.Error("Taskloom feed configuration failed", "subject", subject, "error", e)
+					return
+				}
+				f.inner = inner
+				close(f.ready)
+			} else {
+				slog.Info("Taskloom Agent session restored", "subject", subject)
 			}
-			f.inner, f.auth = inner, auth
-			close(f.ready)
-			account.Maintain(ctx, l)
-			return
+			account.maintain(ctx, l, publish)
+			f.lease.Store(nil)
+			continue
 		}
 		if ctx.Err() != nil {
 			return
@@ -79,17 +88,23 @@ func (f *DynamicFeed) Receive(ctx context.Context) (agentkit.MessageEvent, error
 func (f *DynamicFeed) Authorization() (string, error) {
 	select {
 	case <-f.ready:
-		return f.auth, nil
+		if l := f.lease.Load(); l != nil && time.Now().Before(l.ExpiresAt) {
+			return "Bearer " + l.Secret, nil
+		}
+		return "", errors.New("Taskloom Agent session expired")
 	default:
 		return "", errors.New("Taskloom Agent offline")
 	}
 }
 
 func (f *DynamicFeed) Send(ctx context.Context, out agentkit.OutboundEvent) error {
-	if _, err := f.Authorization(); err != nil {
-		return err
+	// Turn completion is local and must survive renewal failures.
+	select {
+	case <-f.ready:
+		return f.inner.Send(ctx, out)
+	default:
+		return errors.New("Taskloom Agent offline")
 	}
-	return f.inner.Send(ctx, out)
 }
 func (f *DynamicFeed) SessionMCPServers(ctx context.Context) ([]capacp.SessionMCPServer, error) {
 	if _, err := f.Authorization(); err != nil {

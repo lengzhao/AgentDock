@@ -103,26 +103,30 @@ func (a *Account) renew(ctx context.Context, l Lease, key string) (time.Time, er
 	return response.ExpiresAt, err
 }
 
-// Maintain keeps the same secret for already-open ACP sessions. An expired
-// identity stays offline; a new grant requires a fresh host start.
+// Maintain renews one grant until cancellation or expiry.
 func (a *Account) Maintain(ctx context.Context, l Lease) {
-	delay := time.Until(l.ExpiresAt) - 10*time.Minute
+	a.maintain(ctx, l, func(Lease) {})
+}
+
+// Use wall time from the server for both deadlines. A long monotonic timer
+// alone may not advance while the laptop sleeps.
+func (a *Account) maintain(ctx context.Context, l Lease, publish func(Lease)) {
+	renewAt := l.ExpiresAt.Add(-10 * time.Minute)
 	key := requestID()
 	for ctx.Err() == nil {
-		remaining := time.Until(l.ExpiresAt)
-		if remaining <= 0 {
-			slog.Error("Taskloom lease expired; check personal credential and restart", "subject", l.Subject)
+		now := time.Now()
+		if !now.Before(l.ExpiresAt) {
 			return
 		}
-		timer := time.NewTimer(min(delay, remaining))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		if !time.Now().Before(l.ExpiresAt) {
-			continue
+		if now.Before(renewAt) {
+			timer := time.NewTimer(min(30*time.Second, time.Until(renewAt), time.Until(l.ExpiresAt)))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+				continue
+			}
 		}
 		request, cancel := context.WithDeadline(ctx, l.ExpiresAt)
 		expiry, err := a.renew(request, l, key)
@@ -132,16 +136,17 @@ func (a *Account) Maintain(ctx context.Context, l Lease) {
 		}
 		if err != nil {
 			slog.Warn("Taskloom lease renewal failed; retrying", "subject", l.Subject, "expires", l.ExpiresAt, "error", err)
-			delay = 30 * time.Second
+			renewAt = time.Now().UTC().Add(30 * time.Second)
 			continue
 		}
 		if !expiry.After(l.ExpiresAt) {
 			slog.Warn("Taskloom personal credential near expiry", "subject", l.Subject, "expires", l.ExpiresAt)
-			delay = time.Until(l.ExpiresAt)
+			renewAt = l.ExpiresAt
 			continue
 		}
 		l.ExpiresAt = expiry
+		publish(l)
 		key = requestID()
-		delay = time.Until(expiry) - 10*time.Minute
+		renewAt = expiry.Add(-10 * time.Minute)
 	}
 }

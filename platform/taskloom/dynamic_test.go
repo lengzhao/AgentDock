@@ -61,3 +61,57 @@ func TestDynamicFeedRetriesAndStops(t *testing.T) {
 		<-done
 	})
 }
+
+func TestDynamicFeedReopensExpiredSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		a := NewAccount("https://tasks.example.org/v1", "personal")
+		var opens atomic.Int32
+		a.client.Transport = leaseTransport(func(r *http.Request) (*http.Response, error) {
+			var body string
+			code := 200
+			switch r.URL.Path {
+			case "/v1/agents/bot/sessions":
+				n := opens.Add(1)
+				ttl := time.Hour
+				if n == 1 {
+					ttl = time.Minute
+				}
+				body = fmt.Sprintf(`{"ID":"s%d","Secret":"key%d","ExpiresAt":%q}`, n, n, time.Now().Add(ttl).Format(time.RFC3339))
+			case "/v1/me":
+				who := "bot"
+				if r.Header.Get("Authorization") == "Bearer key2" {
+					who = "someone-else"
+				}
+				body = fmt.Sprintf(`{"Tenant":"t","Subject":%q,"Kind":"agent"}`, who)
+			case "/v1/agents/bot/sessions/s1/renew":
+				code = 503
+			default:
+				t.Fatal("unexpected request", r.URL.Path)
+			}
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		f := &DynamicFeed{ready: make(chan struct{})}
+		f.cfg.BaseURL = a.base
+		done := make(chan struct{})
+		go func() { defer close(done); f.Serve(ctx, a, "bot", "t") }()
+		synctest.Wait()
+		inner := f.inner
+		if h, err := f.Authorization(); err != nil || h != "Bearer key1" {
+			t.Fatal("initial", err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if _, err := f.Authorization(); err == nil || opens.Load() != 2 {
+			t.Fatal("expired or mismatched credential exposed")
+		}
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if h, err := f.Authorization(); err != nil || h != "Bearer key3" || f.inner != inner {
+			t.Fatal("failed to rotate in place", err)
+		}
+		cancel()
+		<-done
+	})
+}

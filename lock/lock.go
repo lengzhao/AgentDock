@@ -14,7 +14,7 @@ import (
 var ErrAlreadyRunning = errors.New("another agentdock process is already running for this installation")
 
 // Acquire takes an exclusive advisory lock on path. The returned release func
-// must be called; it unlocks and removes the file.
+// must be called. The path must keep the same inode across handovers.
 //
 // flock is used (not a pid file) because it is released by the kernel when the
 // process dies, so a crashed run never leaves a stale lock behind.
@@ -38,9 +38,10 @@ func Acquire(path string) (func(), error) {
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
 	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		// Unlinking after unlock could remove the next owner's lock and
+		// let a third process lock a different file under the same name.
+		_ = f.Truncate(0)
 		_ = f.Close()
-		_ = os.Remove(path)
 	}, nil
 }
 
