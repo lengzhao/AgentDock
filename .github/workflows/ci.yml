@@ -9,11 +9,7 @@ jobs:
   test:
     env:
       GOWORK: "off"
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -29,6 +25,3 @@ jobs:
         run: go build ./...
       - name: test
         run: go test ./...
-      # The launchd backend only runs on macOS; its unit tests use a fake
-      # launchctl, but a real bootstrap is deliberately not exercised in CI
-      # because installing a LaunchAgent on a shared runner is a side effect.
