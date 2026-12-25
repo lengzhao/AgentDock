@@ -147,7 +147,7 @@ agentdock setup --platform taskloom --taskloom-instance atlas \
 
 Taskloom Feed 复用已认证的账号资料，缓存 30 秒，过期后在下次唤醒刷新。通过配置项 `profileMetadataKey` 临时传递角色资料。AgentDock 接单后消费并移除该字段，只用 `workspaceMode: fixed` 和 `workspaceAccount` 选择本地已校验的目录。消息中的路径不会用作 cwd。执行前将 Taskloom 角色原文写入 `AGENTS.md`，角色清空时同步清空文件。`CLAUDE.md` 只包含一行 `@AGENTS.md`。这两个文件由 AgentDock 管理，本地修改会被覆盖。
 
-所有执行器统一依赖原生指令文件加载。首次、后续和恢复会话只接收当前任务事件。平台不会额外拼接角色说明、任务目标或验收标准。Agent 通过 Taskloom MCP 获取任务详情。已有会话是否重新读取更新由执行器决定。
+所有执行器统一依赖原生指令文件加载。角色说明不拼入任务消息。首次唤醒包含目标和验收标准（各最多 1200 字），并按原有规则附带最新动态。后续唤醒不重复目标和验收标准。实时状态、权限与完整内容以 Taskloom MCP 的 read_task 为准。已有会话是否重新读取更新由执行器决定。
 
 同一 Agent 的任务各有独立会话，共享根目录。建议在 Taskloom 角色中要求 Agent 在 `work/` 下自行管理任务目录，为并行修改使用独立 Git worktree。`memory/`、`skills/` 由 Agent 自行维护。工作目录不限制进程访问其他路径，也不会强制隔离同一 Agent 的并发写入。
 
