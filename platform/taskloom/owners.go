@@ -212,19 +212,6 @@ func (f *OwnerFilter) source(ctx context.Context, task string) (wakeSource, erro
 	return wakeSource{}, errIntakeDenied
 }
 
-// neutralWake drops AgentKit's instruction to call finish, a tool that only
-// AgentKit's own coding agent has; ACP agents simply end their turn.
-func neutralWake(ev agentkit.MessageEvent) agentkit.MessageEvent {
-	parts := append([]agentkit.ContentPart(nil), ev.Message.Content...)
-	for i, p := range parts {
-		if p.Type == "text" {
-			parts[i].Text = strings.ReplaceAll(p.Text, "调用 finish", "结束本轮")
-		}
-	}
-	ev.Message.Content = parts
-	return ev
-}
-
 func feedMCP(ctx context.Context, inner agentkit.Platform) ([]capacp.SessionMCPServer, error) {
 	provider, ok := inner.(capacp.SessionMCPProvider)
 	if !ok {
@@ -282,18 +269,4 @@ func (r *accountRoute) Receive(ctx context.Context) (agentkit.MessageEvent, erro
 			return agentkit.MessageEvent{}, err
 		}
 	}
-}
-
-func feedInstructions(ctx context.Context, inner agentkit.Platform) (string, error) {
-	p, ok := inner.(capacp.SessionInitializer)
-	if !ok {
-		return "", errors.New("missing Taskloom feed initializer")
-	}
-	return p.SessionInstructions(ctx)
-}
-func (f *OwnerFilter) SessionInstructions(ctx context.Context) (string, error) {
-	return feedInstructions(ctx, f.inner)
-}
-func (r *accountRoute) SessionInstructions(ctx context.Context) (string, error) {
-	return feedInstructions(ctx, r.inner)
 }
