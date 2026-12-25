@@ -290,15 +290,16 @@ func TestTaskloomFeedsWithOverlappingIDs(t *testing.T) {
 		if got := workspace.WorkingDirectory(prepared); got != dir {
 			t.Fatalf("got %q want %q", got, dir)
 		}
-		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		for name, want := range map[string]string{"AGENTS.md": "role-from-" + key, "CLAUDE.md": "@AGENTS.md\n"} {
 			data, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil || !strings.HasPrefix(string(data), "role-from-"+key+"\n") {
+			if err != nil || string(data) != want {
 				t.Fatalf("%s %q %v", name, data, err)
 			}
 		}
-		instructions, err := m.SessionInstructions(prepared)
-		if err != nil || !strings.Contains(instructions, "work/") || !strings.Contains(instructions, "role-from-"+key) || !strings.Contains(instructions, "same") {
-			t.Fatalf("instructions %q %v", instructions, err)
+		for _, wake := range []agentkit.MessageEvent{event, second} {
+			if strings.Contains(wake.Message.Content[0].Text, "role-from-") {
+				t.Fatal("role leaked into task message")
+			}
 		}
 		servers, err := m.SessionMCPServers(turn)
 		if err != nil {
@@ -458,7 +459,7 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 	cfg.Taskloom = &config.TaskloomAccount{BaseURL: srv.URL + "/v1", Credential: "env:PERSONAL"}
 	cfg.Agents = append(cfg.Agents, config.Agent{ID: "fast", Extends: "codex", Model: "small", Effort: "low"})
 	cfg.Scheduling.Disabled = true
-	cfg.Agents[0].Command = []string{"npx", "-y", "@agentclientprotocol/claude-agent-acp@0.101.0"}
+
 	bindings := map[string]string{"atlas": "claude", "forge": "fast"}
 	for name, target := range bindings {
 		cfg.UpsertPlatform(config.Platform{Kind: "taskloom", Settings: map[string]string{"subject": name, "instance": name, "agentId": target, "tenant": "t"}})
@@ -514,12 +515,11 @@ func TestDynamicTaskloomExecution(t *testing.T) {
 		}
 		dir := workspace.WorkingDirectory(prepared)
 		data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
-		if err != nil || dir != filepath.Join(home, "taskloom", "agents", name) || !strings.HasPrefix(string(data), "role-"+name+"\n") {
+		if err != nil || dir != filepath.Join(home, "taskloom", "agents", name) || string(data) != "role-"+name {
 			t.Fatalf("bad role directory %s: %v", dir, err)
 		}
-		instructions, err := m.SessionInstructions(prepared)
-		if err != nil || strings.Contains(instructions, "role-") != (name == "forge") || !strings.Contains(instructions, "test") || strings.Contains(event.Message.Content[0].Text, "role-") {
-			t.Fatal(name, instructions, err)
+		if strings.Contains(event.Message.Content[0].Text, "role-") {
+			t.Fatal("role leaked into task message")
 		}
 		servers, err := m.SessionMCPServers(rctx.WithRoute(ctx, event.Envelope.Route))
 		if err != nil || len(servers) != 1 || servers[0].HTTP.Headers["Authorization"] != "Bearer key-"+name {

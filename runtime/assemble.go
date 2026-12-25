@@ -282,7 +282,7 @@ func GraphWithOverrides(cfg config.Config, layout Layout, secrets Secrets, overr
 				key := connection.ConnectionKey()
 				id := attachTaskloom(graph, connection, secrets.Platforms[key])
 				platformIDs = append(platformIDs, id)
-				profiles = append(profiles, attachTaskloomProfile(graph, cfg, connection, secrets.Platforms[key], id))
+				profiles = append(profiles, attachTaskloomProfile(graph, connection, secrets.Platforms[key], id))
 				dir := connection.TaskloomStateDir(layout.StateDir)
 				if connection.TaskloomPolicy() != "server" && key != config.TaskloomKind {
 					namedIntakes = append(namedIntakes, id)

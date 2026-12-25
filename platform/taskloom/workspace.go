@@ -61,11 +61,6 @@ func (w *agentWorkspace) DefaultWorkingDirectory(ctx context.Context) (string, e
 	return "", nil
 }
 
-const workspaceRules = `## Taskloom 工作目录规范
-
-当前目录是个人工作空间。在 work/ 下按任务 ID 创建或复用独立目录，并行修改同一仓库时使用独立 Git worktree。不要修改根目录的 AGENTS.md 或 CLAUDE.md。长期经验可保存在 memory/ 下。
-`
-
 func syncWorkspace(root, subject, prompt string) (string, error) {
 	if !segment(subject) {
 		return "", errors.New("invalid Taskloom subject")
@@ -76,11 +71,11 @@ func syncWorkspace(root, subject, prompt string) (string, error) {
 			return "", err
 		}
 	}
-	body := roleText(prompt)
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if err := writeRole(filepath.Join(dir, name), body); err != nil {
-			return "", err
-		}
+	if err := writeRole(filepath.Join(dir, "AGENTS.md"), prompt); err != nil {
+		return "", err
+	}
+	if err := writeRole(filepath.Join(dir, "CLAUDE.md"), "@AGENTS.md\n"); err != nil {
+		return "", err
 	}
 	return dir, nil
 }
@@ -128,11 +123,4 @@ func writeRole(path, body string) error {
 		return closeErr
 	}
 	return os.Rename(f.Name(), path)
-}
-
-func roleText(prompt string) string {
-	if prompt == "" {
-		return workspaceRules
-	}
-	return prompt + "\n\n" + workspaceRules
 }

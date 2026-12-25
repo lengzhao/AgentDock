@@ -16,23 +16,22 @@ import (
 const ProfileMetadataKey = "agentdock.taskloom.profile"
 
 type connection struct {
-	Key         string `json:"key"`
-	Subject     string `json:"subject"`
-	Tenant      string `json:"tenant"`
-	Base        string `json:"base"`
-	NativeAgent string `json:"nativeAgent,omitempty"`
+	Key     string `json:"key"`
+	Subject string `json:"subject"`
+	Tenant  string `json:"tenant"`
+	Base    string `json:"base"`
 }
 type accountWorkspace struct {
 	connection
-	mu                  sync.RWMutex
-	dir, tenant, prompt string
-	version             int64
+	mu          sync.RWMutex
+	dir, tenant string
+	version     int64
 }
 
 // prepareWake runs only after the local intake policy has accepted the wake.
 func (w *agentWorkspace) prepareWake(ev agentkit.MessageEvent) (agentkit.MessageEvent, error) {
 	if w == nil {
-		return neutralWake(ev), nil
+		return ev, nil
 	}
 	meta := ev.Envelope.Metadata
 	profile, _ := meta[ProfileMetadataKey].(map[string]any)
@@ -69,24 +68,17 @@ func (w *agentWorkspace) prepareWake(ev agentkit.MessageEvent) (agentkit.Message
 	if err != nil {
 		return ev, err
 	}
-	a.dir, a.tenant, a.prompt, a.version = dir, tenant, prompt, version
+	a.dir, a.tenant, a.version = dir, tenant, version
 	meta["workspaceMode"] = "fixed"
 	meta["workspaceAccount"] = a.Key
-	return neutralWake(ev), nil
+	return ev, nil
 }
 
-func (w *agentWorkspace) account(ctx context.Context) (*accountWorkspace, error) {
+func (w *agentWorkspace) directory(ctx context.Context) (string, error) {
 	env := rctx.EnvelopeFromContext(ctx)
 	a := w.accounts[env.Route.DestinationID()]
 	if a == nil || env.Route.Platform != "taskloom" || env.Metadata["workspaceAccount"] != a.Key {
-		return nil, errors.New("unknown Taskloom workspace route")
-	}
-	return a, nil
-}
-func (w *agentWorkspace) directory(ctx context.Context) (string, error) {
-	a, err := w.account(ctx)
-	if err != nil {
-		return "", err
+		return "", errors.New("unknown Taskloom workspace route")
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()

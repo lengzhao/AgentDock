@@ -32,13 +32,10 @@ func TestRoleSyncPreservesWorkspace(t *testing.T) {
 	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
 		t.Fatal("rewrote unchanged role")
 	}
-	for _, body := range []string{"second", ""} {
+	for _, body := range []string{"second\n  exact  \n", ""} {
 		syncRole(body)
-		if body != "" {
-			body += "\n\n"
-		}
-		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != body+workspaceRules {
+		for name, want := range map[string]string{"AGENTS.md": body, "CLAUDE.md": "@AGENTS.md\n"} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
 				t.Fatal(name, err)
 			}
 		}

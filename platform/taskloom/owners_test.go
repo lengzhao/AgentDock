@@ -71,8 +71,8 @@ func TestOwnerFilterPassesAllowedAndDropsOthers(t *testing.T) {
 	if !strings.Contains(text, "任务 B") {
 		t.Fatalf("got %q, want task B (A unlisted owner, C unreadable)", text)
 	}
-	if strings.Contains(text, "finish") || !strings.Contains(text, "结束本轮") {
-		t.Fatalf("wake text not neutral: %q", text)
+	if text != wake("B").Message.Content[0].Text {
+		t.Fatalf("wake text was modified: %q", text)
 	}
 	if _, err := p.Receive(context.Background()); err == nil {
 		t.Fatal("expected inner end of stream")

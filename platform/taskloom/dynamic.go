@@ -112,10 +112,3 @@ func (f *DynamicFeed) SessionMCPServers(ctx context.Context) ([]capacp.SessionMC
 	}
 	return feedMCP(ctx, f.inner)
 }
-
-func (f *DynamicFeed) SessionInstructions(ctx context.Context) (string, error) {
-	if _, err := f.Authorization(); err != nil {
-		return "", err
-	}
-	return feedInstructions(ctx, f.inner)
-}
